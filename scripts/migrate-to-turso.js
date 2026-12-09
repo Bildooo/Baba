@@ -20,6 +20,9 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { createClient } = require('@libsql/client');
 const { SCHEMA, TABLES } = require('../schema');
+const { loadEnv } = require('../env');
+
+loadEnv();
 
 const FORCE = process.argv.includes('--force');
 const LOCAL_FILE = path.join(__dirname, '..', 'data', 'sklad.db');

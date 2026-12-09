@@ -6,6 +6,9 @@ const crypto = require('node:crypto');
 const { pathToFileURL } = require('node:url');
 const { createClient } = require('@libsql/client');
 const { SCHEMA } = require('./schema');
+const { loadEnv } = require('./env');
+
+loadEnv();
 
 const DATA_DIR = path.join(__dirname, 'data');
 const DB_FILE = path.join(DATA_DIR, 'sklad.db');

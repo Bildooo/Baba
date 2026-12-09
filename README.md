@@ -134,7 +134,7 @@ Skript zkopíruje uživatele, materiály, stavby, dělníky, příjmy, výdeje i
 Když už vzdálená databáze nějaká data obsahuje, skript se zastaví. Přepsání
 vynutíte parametrem `--force` (smaže vzdálená data).
 
-### 4. Zálohy
+### 4. Zálohy (volitelně na Google Drive)
 
 Databáze v Turso se zálohuje stažením do počítače:
 
@@ -146,6 +146,28 @@ npm run backup
 
 Vznikne soubor `backups/sklad-<datum>-<cas>.db`, což je běžná SQLite databáze.
 Zálohu doporučuji dělat pravidelně (např. jednou týdně).
+
+**Kam zálohy ukládat:** do souboru `.env` přidejte cestu ke složce, například
+do Google Disku:
+
+```
+BARA_BACKUP_DIR=C:\Users\jmeno\My Drive\BARA zalohy
+```
+
+Složka se vytvoří sama. Google Drive pro počítač pak soubor automaticky
+nahraje do cloudu. Do Disku dávejte jen **zálohy**, nikdy ne živou databázi –
+synchronizace by ji mohla poškodit.
+
+**Dávkové soubory pro pohodlnou zálohu:**
+
+- **`zaloha.bat`** – dvojklikem stáhne zálohu z Turso do nastavené složky.
+- **`naplanovat-zalohu.bat`** – vytvoří ve Windows naplánovanou úlohu
+  „BARA zaloha“, která se spustí každý den ve 20:00 (a dožene i zmeškaný běh,
+  pokud byl počítač vypnutý). Zrušení: `schtasks /Delete /TN "BARA zaloha" /F`.
+
+Pro fungování stačí mít v `.env` vyplněné `TURSO_DATABASE_URL`,
+`TURSO_AUTH_TOKEN` a případně `BARA_BACKUP_DIR`. Aplikace i skripty `.env`
+načítají automaticky.
 
 ### Bezplatné limity a co od nich čekat
 
@@ -184,9 +206,11 @@ Zálohu doporučuji dělat pravidelně (např. jednou týdně).
 server.js                 HTTP server, API, přihlašování a oprávnění
 db.js                     databázová vrstva (lokální SQLite nebo Turso), ukázková data
 schema.js                 schéma tabulek (společné pro aplikaci a skripty)
+env.js                    načtení volitelného .env
 scripts/
   migrate-to-turso.js     překopírování lokální databáze do Turso
   backup-from-turso.js    stažení dat z Turso do záložního souboru
+  schedule-backup.ps1     naplánování denní zálohy ve Windows
 public/
   index.html              vstupní stránka
   styles.css              vzhled aplikace
@@ -195,9 +219,12 @@ public/
   pages-admin.js          materiály, stavby, dělníci, uživatelé
 data/
   sklad.db                lokální databáze (vytvoří se při prvním spuštění)
+backups/                  zálohy (vytvoří se při první záloze)
 render.yaml               konfigurace nasazení na Render
 .env.example              ukázka proměnných prostředí
 start.bat                 pohodlné spuštění ve Windows
+zaloha.bat                ruční záloha databáze
+naplanovat-zalohu.bat     naplánování denní zálohy
 ```
 
 ## Technické poznámky
@@ -214,8 +241,9 @@ start.bat                 pohodlné spuštění ve Windows
 - Přihlašovací relace je uložená v HttpOnly cookie a platí 7 dní. Na HTTPS
   se cookie označí jako `Secure` (proměnná `COOKIE_SECURE=1`).
 - Hesla jsou v databázi uložená jako hash (scrypt), nikoli v otevřené podobě.
-- Lokální konfiguraci lze dát do souboru `.env` (podle `.env.example`) a spustit
-  `npm run start:env`. Na Renderu se proměnné nastavují v dashboardu.
+- Lokální konfiguraci lze dát do souboru `.env` (podle `.env.example`); aplikace
+  i skripty ho načítají automaticky. Na Renderu se proměnné nastavují
+  v dashboardu.
 
 ### Pro ostrý provoz
 

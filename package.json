@@ -6,7 +6,6 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "start:env": "node --env-file=.env server.js",
     "migrate": "node scripts/migrate-to-turso.js",
     "backup": "node scripts/backup-from-turso.js"
   },

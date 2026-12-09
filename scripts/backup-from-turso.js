@@ -17,9 +17,13 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { createClient } = require('@libsql/client');
 const { SCHEMA, TABLES } = require('../schema');
+const { loadEnv } = require('../env');
+
+loadEnv();
 
 const TURSO_URL = String(process.env.TURSO_DATABASE_URL || '').trim();
 const TURSO_TOKEN = String(process.env.TURSO_AUTH_TOKEN || '').trim();
+const BACKUP_DIR_RAW = String(process.env.BARA_BACKUP_DIR || '').trim();
 
 function fail(message) {
   console.error(`\nCHYBA: ${message}\n`);
@@ -28,10 +32,10 @@ function fail(message) {
 
 function stamp() {
   const d = new Date();
-  const pad = (n) => String(n).padStart(2, '0');
+  const pad = (n, w = 2) => String(n).padStart(w, '0');
   return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(
     d.getMinutes()
-  )}${pad(d.getSeconds())}`;
+  )}${pad(d.getSeconds())}-${pad(d.getMilliseconds(), 3)}`;
 }
 
 async function runSchema(client) {
@@ -73,9 +77,16 @@ async function main() {
     fail('Nejsou nastavené proměnné TURSO_DATABASE_URL a TURSO_AUTH_TOKEN.');
   }
 
-  const backupDir = path.join(__dirname, '..', 'backups');
+  const backupDir = BACKUP_DIR_RAW
+    ? path.resolve(path.join(__dirname, '..'), BACKUP_DIR_RAW)
+    : path.join(__dirname, '..', 'backups');
   fs.mkdirSync(backupDir, { recursive: true });
-  const targetFile = path.join(backupDir, `sklad-${stamp()}.db`);
+  const base = `sklad-${stamp()}`;
+  let targetFile = path.join(backupDir, `${base}.db`);
+  let suffix = 1;
+  while (fs.existsSync(targetFile)) {
+    targetFile = path.join(backupDir, `${base}-${suffix++}.db`);
+  }
 
   console.log(`\nZdroj: ${TURSO_URL}`);
   console.log(`Záloha: ${targetFile}\n`);
@@ -96,7 +107,11 @@ async function main() {
       /* ignore */
     }
     for (const suffix of ['', '-wal', '-shm']) {
-      fs.rmSync(`${targetFile}${suffix}`, { force: true });
+      try {
+        fs.rmSync(`${targetFile}${suffix}`, { force: true });
+      } catch {
+        /* soubor může být ještě zamčený – zůstane nedokončená záloha */
+      }
     }
     throw err;
   }
