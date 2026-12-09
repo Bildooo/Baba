@@ -3,107 +3,97 @@
 const path = require('node:path');
 const fs = require('node:fs');
 const crypto = require('node:crypto');
-const { DatabaseSync } = require('node:sqlite');
+const { pathToFileURL } = require('node:url');
+const { createClient } = require('@libsql/client');
+const { SCHEMA } = require('./schema');
 
 const DATA_DIR = path.join(__dirname, 'data');
+const DB_FILE = path.join(DATA_DIR, 'sklad.db');
+const LOCAL_URL = pathToFileURL(DB_FILE).href;
+
+const TURSO_URL = String(process.env.TURSO_DATABASE_URL || '').trim();
+const TURSO_TOKEN = String(process.env.TURSO_AUTH_TOKEN || '').trim();
+const DB_URL = TURSO_URL || LOCAL_URL;
+const IS_REMOTE = /^(libsql|https?):/i.test(DB_URL);
+
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
-const db = new DatabaseSync(path.join(DATA_DIR, 'sklad.db'));
-db.exec('PRAGMA journal_mode = WAL;');
-db.exec('PRAGMA foreign_keys = ON;');
+const client = createClient({
+  url: DB_URL,
+  authToken: TURSO_TOKEN || undefined,
+});
 
-db.exec(`
-  CREATE TABLE IF NOT EXISTS users (
-    id            INTEGER PRIMARY KEY AUTOINCREMENT,
-    username      TEXT NOT NULL UNIQUE COLLATE NOCASE,
-    name          TEXT NOT NULL,
-    password_hash TEXT NOT NULL,
-    role          TEXT NOT NULL CHECK (role IN ('spravce', 'kontrolor')),
-    created_at    TEXT NOT NULL
-  );
+function normalizeArgs(args) {
+  return args.map((value) => {
+    if (value === undefined) return null;
+    if (value instanceof Date) return value.toISOString();
+    if (typeof value === 'boolean') return value ? 1 : 0;
+    return value;
+  });
+}
 
-  CREATE TABLE IF NOT EXISTS sessions (
-    token      TEXT PRIMARY KEY,
-    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    created_at TEXT NOT NULL,
-    expires_at TEXT NOT NULL
-  );
+function resultRow(row) {
+  return row ? { ...row } : undefined;
+}
 
-  CREATE TABLE IF NOT EXISTS materials (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    code       TEXT NOT NULL UNIQUE COLLATE NOCASE,
-    name       TEXT NOT NULL,
-    unit       TEXT NOT NULL,
-    category   TEXT NOT NULL DEFAULT 'Ostatní',
-    min_stock  REAL NOT NULL DEFAULT 0,
-    note       TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL
-  );
+function makeStatement(execute) {
+  return (sql) => ({
+    async get(...args) {
+      const result = await execute(sql, args);
+      return resultRow(result.rows[0]);
+    },
+    async all(...args) {
+      const result = await execute(sql, args);
+      return result.rows.map(resultRow);
+    },
+    async run(...args) {
+      const result = await execute(sql, args);
+      return {
+        lastInsertRowid: Number(result.lastInsertRowid ?? 0),
+        changes: Number(result.rowsAffected ?? 0),
+      };
+    },
+  });
+}
 
-  CREATE TABLE IF NOT EXISTS sites (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    code       TEXT NOT NULL UNIQUE COLLATE NOCASE,
-    name       TEXT NOT NULL,
-    address    TEXT NOT NULL DEFAULT '',
-    status     TEXT NOT NULL DEFAULT 'aktivni' CHECK (status IN ('aktivni', 'pozastavena', 'dokoncena')),
-    created_at TEXT NOT NULL
-  );
+const executeOnClient = (sql, args) => client.execute({ sql, args: normalizeArgs(args) });
+const prepare = makeStatement(executeOnClient);
 
-  CREATE TABLE IF NOT EXISTS workers (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    name       TEXT NOT NULL,
-    position   TEXT NOT NULL DEFAULT '',
-    site_id    INTEGER REFERENCES sites(id) ON DELETE SET NULL,
-    phone      TEXT NOT NULL DEFAULT '',
-    active     INTEGER NOT NULL DEFAULT 1,
-    created_at TEXT NOT NULL
-  );
+async function exec(sql) {
+  const statements = String(sql)
+    .split(';')
+    .map((part) => part.trim())
+    .filter(Boolean);
+  for (const statement of statements) {
+    await client.execute(statement);
+  }
+}
 
-  CREATE TABLE IF NOT EXISTS receipts (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    material_id INTEGER NOT NULL REFERENCES materials(id),
-    qty         REAL NOT NULL CHECK (qty > 0),
-    supplier    TEXT NOT NULL DEFAULT '',
-    document_no TEXT NOT NULL DEFAULT '',
-    received_on TEXT NOT NULL,
-    note        TEXT NOT NULL DEFAULT '',
-    created_by  INTEGER REFERENCES users(id),
-    created_at  TEXT NOT NULL
-  );
+async function transaction(fn) {
+  const tx = await client.transaction('write');
+  const txPrepare = makeStatement((sql, args) => tx.execute({ sql, args: normalizeArgs(args) }));
+  try {
+    const result = await fn({ prepare: txPrepare });
+    await tx.commit();
+    return result;
+  } catch (err) {
+    try {
+      await tx.rollback();
+    } catch {
+      /* transakce už může být uzavřená */
+    }
+    throw err;
+  }
+}
 
-  CREATE TABLE IF NOT EXISTS issues (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    material_id INTEGER NOT NULL REFERENCES materials(id),
-    qty        REAL NOT NULL CHECK (qty > 0),
-    site_id    INTEGER NOT NULL REFERENCES sites(id),
-    worker_id  INTEGER REFERENCES workers(id),
-    issued_on  TEXT NOT NULL,
-    note       TEXT NOT NULL DEFAULT '',
-    created_by INTEGER REFERENCES users(id),
-    created_at TEXT NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS stornos (
-    id            INTEGER PRIMARY KEY AUTOINCREMENT,
-    movement_type TEXT NOT NULL CHECK (movement_type IN ('prijem', 'vydej')),
-    movement_id   INTEGER NOT NULL,
-    material_id   INTEGER NOT NULL REFERENCES materials(id),
-    qty           REAL NOT NULL CHECK (qty > 0),
-    site_id       INTEGER REFERENCES sites(id) ON DELETE SET NULL,
-    worker_id     INTEGER REFERENCES workers(id) ON DELETE SET NULL,
-    reason        TEXT NOT NULL,
-    storno_on     TEXT NOT NULL,
-    created_by    INTEGER REFERENCES users(id),
-    created_at    TEXT NOT NULL,
-    UNIQUE (movement_type, movement_id)
-  );
-
-  CREATE INDEX IF NOT EXISTS idx_receipts_material ON receipts(material_id);
-  CREATE INDEX IF NOT EXISTS idx_issues_material ON issues(material_id);
-  CREATE INDEX IF NOT EXISTS idx_issues_site ON issues(site_id);
-  CREATE INDEX IF NOT EXISTS idx_stornos_material ON stornos(movement_type, material_id);
-  CREATE INDEX IF NOT EXISTS idx_stornos_site ON stornos(movement_type, site_id);
-`);
+const db = {
+  prepare,
+  exec,
+  transaction,
+  async close() {
+    client.close();
+  },
+};
 
 /* ---------- helpers ---------- */
 
@@ -140,8 +130,8 @@ function verifyPassword(password, stored) {
   return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
 }
 
-function stockRows() {
-  const rows = db.prepare(`
+async function stockRows() {
+  const rows = await db.prepare(`
     SELECT m.id, m.code, m.name, m.unit, m.category, m.min_stock, m.note,
            COALESCE((SELECT SUM(qty) FROM receipts WHERE material_id = m.id), 0)
              - COALESCE((SELECT SUM(qty) FROM stornos WHERE movement_type = 'prijem' AND material_id = m.id), 0) AS received,
@@ -165,8 +155,8 @@ function stockRows() {
   });
 }
 
-function materialStock(materialId) {
-  const row = db.prepare(`
+async function materialStock(materialId) {
+  const row = await db.prepare(`
     SELECT m.id, m.unit,
            COALESCE((SELECT SUM(qty) FROM receipts WHERE material_id = m.id), 0)
              - COALESCE((SELECT SUM(qty) FROM stornos WHERE movement_type = 'prijem' AND material_id = m.id), 0) AS received,
@@ -184,22 +174,21 @@ function materialStock(materialId) {
 
 /* ---------- demo data ---------- */
 
-function seed() {
-  const { c } = db.prepare('SELECT COUNT(*) AS c FROM users').get();
-  if (Number(c) > 0) return;
+async function seed() {
+  const countRow = await db.prepare('SELECT COUNT(*) AS c FROM users').get();
+  if (Number(countRow.c) > 0) return;
 
-  db.exec('BEGIN');
-  try {
+  await db.transaction(async (tx) => {
     const now = new Date().toISOString();
-    const insertUser = db.prepare(
+    const insertUser = tx.prepare(
       'INSERT INTO users (username, name, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?)'
     );
     const spravceId = Number(
-      insertUser.run('spravce', 'Jan Novák', hashPassword('spravce123'), 'spravce', now).lastInsertRowid
+      (await insertUser.run('spravce', 'Jan Novák', hashPassword('spravce123'), 'spravce', now)).lastInsertRowid
     );
-    insertUser.run('kontrolor', 'Petra Dvořáková', hashPassword('kontrolor123'), 'kontrolor', now);
+    await insertUser.run('kontrolor', 'Petra Dvořáková', hashPassword('kontrolor123'), 'kontrolor', now);
 
-    const insertMaterial = db.prepare(
+    const insertMaterial = tx.prepare(
       'INSERT INTO materials (code, name, unit, category, min_stock, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
     );
     const materials = [
@@ -217,11 +206,11 @@ function seed() {
     const materialIds = {};
     for (const [code, name, unit, category, minStock, note] of materials) {
       materialIds[code] = Number(
-        insertMaterial.run(code, name, unit, category, minStock, note, now).lastInsertRowid
+        (await insertMaterial.run(code, name, unit, category, minStock, note, now)).lastInsertRowid
       );
     }
 
-    const insertSite = db.prepare(
+    const insertSite = tx.prepare(
       'INSERT INTO sites (code, name, address, status, created_at) VALUES (?, ?, ?, ?, ?)'
     );
     const sites = [
@@ -232,10 +221,10 @@ function seed() {
     ];
     const siteIds = {};
     for (const [code, name, address, status] of sites) {
-      siteIds[code] = Number(insertSite.run(code, name, address, status, now).lastInsertRowid);
+      siteIds[code] = Number((await insertSite.run(code, name, address, status, now)).lastInsertRowid);
     }
 
-    const insertWorker = db.prepare(
+    const insertWorker = tx.prepare(
       'INSERT INTO workers (name, position, site_id, phone, active, created_at) VALUES (?, ?, ?, ?, 1, ?)'
     );
     const workers = [
@@ -250,11 +239,11 @@ function seed() {
     const workerIds = {};
     for (const [name, position, siteCode, phone] of workers) {
       workerIds[name] = Number(
-        insertWorker.run(name, position, siteCode ? siteIds[siteCode] : null, phone, now).lastInsertRowid
+        (await insertWorker.run(name, position, siteCode ? siteIds[siteCode] : null, phone, now)).lastInsertRowid
       );
     }
 
-    const insertReceipt = db.prepare(`
+    const insertReceipt = tx.prepare(`
       INSERT INTO receipts (material_id, qty, supplier, document_no, received_on, note, created_by, created_at)
       VALUES (?, ?, ?, ?, ?, '', ?, ?)
     `);
@@ -274,10 +263,10 @@ function seed() {
     ];
     for (const [code, qty, supplier, doc, ago] of receipts) {
       const d = daysAgo(ago);
-      insertReceipt.run(materialIds[code], qty, supplier, doc, localDate(d), spravceId, d.toISOString());
+      await insertReceipt.run(materialIds[code], qty, supplier, doc, localDate(d), spravceId, d.toISOString());
     }
 
-    const insertIssue = db.prepare(`
+    const insertIssue = tx.prepare(`
       INSERT INTO issues (material_id, qty, site_id, worker_id, issued_on, note, created_by, created_at)
       VALUES (?, ?, ?, ?, ?, '', ?, ?)
     `);
@@ -298,7 +287,7 @@ function seed() {
     ];
     for (const [code, qty, siteCode, workerName, ago] of issues) {
       const d = daysAgo(ago);
-      insertIssue.run(
+      await insertIssue.run(
         materialIds[code],
         qty,
         siteIds[siteCode],
@@ -308,18 +297,21 @@ function seed() {
         d.toISOString()
       );
     }
-
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
+  });
 }
 
-seed();
+const ready = (async () => {
+  if (!IS_REMOTE) {
+    await client.execute('PRAGMA journal_mode = WAL');
+    await client.execute('PRAGMA foreign_keys = ON');
+  }
+  await exec(SCHEMA);
+  await seed();
+})();
 
 module.exports = {
   db,
+  ready,
   hashPassword,
   verifyPassword,
   stockRows,

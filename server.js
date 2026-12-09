@@ -4,13 +4,14 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { db, verifyPassword, hashPassword, stockRows, materialStock, round3, localDate } = require('./db');
+const { db, ready, verifyPassword, hashPassword, stockRows, materialStock, round3, localDate } = require('./db');
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || '127.0.0.1';
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const COOKIE_NAME = 'bara_session';
 const SESSION_MS = 7 * 24 * 60 * 60 * 1000;
+const COOKIE_SECURE = process.env.COOKIE_SECURE === '1' || process.env.NODE_ENV === 'production';
 
 const UNITS = ['ks', 'kg', 't', 'm', 'm²', 'm³', 'l', 'bal.', 'role', 'pytel'];
 const SITE_STATUSES = ['aktivni', 'pozastavena', 'dokoncena'];
@@ -59,10 +60,10 @@ function parseCookies(header = '') {
   return out;
 }
 
-function getAuth(req) {
+async function getAuth(req) {
   const token = parseCookies(req.headers.cookie)[COOKIE_NAME];
   if (!token) return null;
-  const row = db.prepare(`
+  const row = await db.prepare(`
     SELECT u.id, u.username, u.name, u.role, s.token, s.expires_at
     FROM sessions s
     JOIN users u ON u.id = s.user_id
@@ -70,7 +71,7 @@ function getAuth(req) {
   `).get(token);
   if (!row) return null;
   if (Date.parse(row.expires_at) < Date.now()) {
-    db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+    await db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
     return null;
   }
   return { id: row.id, username: row.username, name: row.name, role: row.role, token: row.token };
@@ -144,8 +145,8 @@ function oneOf(value, field, allowed) {
   return s;
 }
 
-function ensureExists(table, value, label) {
-  const row = db.prepare(`SELECT id FROM ${table} WHERE id = ?`).get(value);
+async function ensureExists(table, value, label) {
+  const row = await db.prepare(`SELECT id FROM ${table} WHERE id = ?`).get(value);
   if (!row) throw new HttpError(400, `Vybraná položka (${label}) neexistuje.`);
   return row.id;
 }
@@ -156,8 +157,8 @@ function publicUser(user) {
   return { id: user.id, username: user.username, name: user.name, role: user.role };
 }
 
-function movementRows(filters = {}) {
-  const rows = db.prepare(`
+async function movementRows(filters = {}) {
+  const rows = await db.prepare(`
     SELECT 'prijem' AS type, r.id AS id, r.received_on AS date, r.material_id AS material_id,
            r.qty AS qty, m.name AS material_name, m.unit AS unit,
            NULL AS site_id, NULL AS site_name, NULL AS worker_name,
@@ -215,30 +216,34 @@ function movementRows(filters = {}) {
   return out.slice(0, limit);
 }
 
-function overviewPayload() {
-  const stock = stockRows();
+async function overviewPayload() {
+  const stock = await stockRows();
   const now = new Date();
   const monthStart = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
 
+  const activeSites = await db.prepare("SELECT COUNT(*) AS c FROM sites WHERE status = 'aktivni'").get();
+  const receiptsMonth = await db.prepare(`
+    SELECT COUNT(*) AS c FROM receipts r
+    WHERE r.received_on >= ?
+      AND NOT EXISTS (SELECT 1 FROM stornos st
+                      WHERE st.movement_type = 'prijem' AND st.movement_id = r.id)
+  `).get(monthStart);
+  const issuesMonth = await db.prepare(`
+    SELECT COUNT(*) AS c FROM issues i
+    WHERE i.issued_on >= ?
+      AND NOT EXISTS (SELECT 1 FROM stornos st
+                      WHERE st.movement_type = 'vydej' AND st.movement_id = i.id)
+  `).get(monthStart);
+
   const stats = {
     materials: stock.length,
-    activeSites: Number(db.prepare("SELECT COUNT(*) AS c FROM sites WHERE status = 'aktivni'").get().c),
-    receiptsMonth: Number(db.prepare(`
-      SELECT COUNT(*) AS c FROM receipts r
-      WHERE r.received_on >= ?
-        AND NOT EXISTS (SELECT 1 FROM stornos st
-                        WHERE st.movement_type = 'prijem' AND st.movement_id = r.id)
-    `).get(monthStart).c),
-    issuesMonth: Number(db.prepare(`
-      SELECT COUNT(*) AS c FROM issues i
-      WHERE i.issued_on >= ?
-        AND NOT EXISTS (SELECT 1 FROM stornos st
-                        WHERE st.movement_type = 'vydej' AND st.movement_id = i.id)
-    `).get(monthStart).c),
+    activeSites: Number(activeSites.c),
+    receiptsMonth: Number(receiptsMonth.c),
+    issuesMonth: Number(issuesMonth.c),
     lowStock: stock.filter((r) => r.low).length,
   };
 
-  const siteStock = db.prepare(`
+  const siteStock = (await db.prepare(`
     SELECT x.site_id, x.site_name, x.site_code, x.material_id,
            x.material_name, x.unit, SUM(x.qty) AS qty
     FROM (
@@ -257,9 +262,9 @@ function overviewPayload() {
     GROUP BY x.site_id, x.material_id
     HAVING SUM(x.qty) > 0
     ORDER BY x.site_name COLLATE NOCASE, x.material_name COLLATE NOCASE
-  `).all().map((row) => ({ ...row, qty: round3(row.qty) }));
+  `).all()).map((row) => ({ ...row, qty: round3(row.qty) }));
 
-  const sites = db.prepare(`
+  const sites = await db.prepare(`
     SELECT id, code, name, status FROM sites
     WHERE status <> 'dokoncena'
     ORDER BY name COLLATE NOCASE
@@ -269,7 +274,7 @@ function overviewPayload() {
     stats,
     stock,
     lowStock: stock.filter((r) => r.low),
-    recent: movementRows({ limit: 6 }),
+    recent: await movementRows({ limit: 6 }),
     siteStock,
     sites,
   };
@@ -282,16 +287,16 @@ async function stornoMovement(type, movementId, req, res, user) {
   const reason = text(body.reason, 'důvod storna', { required: true, max: 300 });
 
   const table = type === 'prijem' ? 'receipts' : 'issues';
-  const original = db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(movementId);
+  const original = await db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(movementId);
   if (!original) throw new HttpError(404, 'Pohyb nebyl nalezen.');
 
-  const existing = db.prepare(
+  const existing = await db.prepare(
     'SELECT id FROM stornos WHERE movement_type = ? AND movement_id = ?'
   ).get(type, movementId);
   if (existing) throw new HttpError(409, 'Tento pohyb už byl stornován.');
 
   if (type === 'prijem') {
-    const stock = materialStock(original.material_id);
+    const stock = await materialStock(original.material_id);
     if (!stock) throw new HttpError(400, 'Materiál neexistuje.');
     if (stock.stock - original.qty < -1e-9) {
       throw new HttpError(
@@ -302,7 +307,7 @@ async function stornoMovement(type, movementId, req, res, user) {
   }
 
   try {
-    const result = db.prepare(`
+    const result = await db.prepare(`
       INSERT INTO stornos
         (movement_type, movement_id, material_id, qty, site_id, worker_id, reason, storno_on, created_by, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -338,27 +343,27 @@ async function handleApi(req, res, url) {
     const password = String(body.password ?? '');
     if (!password) throw new HttpError(400, 'Zadejte heslo.');
 
-    const user = db.prepare('SELECT * FROM users WHERE username = ?').get(username);
+    const user = await db.prepare('SELECT * FROM users WHERE username = ?').get(username);
     if (!user || !verifyPassword(password, user.password_hash)) {
       throw new HttpError(401, 'Neplatné uživatelské jméno nebo heslo.');
     }
 
-    db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(new Date().toISOString());
+    await db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(new Date().toISOString());
     const token = crypto.randomBytes(32).toString('hex');
     const expires = new Date(Date.now() + SESSION_MS);
-    db.prepare('INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)')
+    await db.prepare('INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)')
       .run(token, user.id, new Date().toISOString(), expires.toISOString());
 
-    res.setHeader('Set-Cookie', `${COOKIE_NAME}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_MS / 1000}`);
+    res.setHeader('Set-Cookie', `${COOKIE_NAME}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_MS / 1000}${COOKIE_SECURE ? '; Secure' : ''}`);
     return sendJson(res, 200, { user: publicUser(user) });
   }
 
-  const user = getAuth(req);
+  const user = await getAuth(req);
   if (!user) throw new HttpError(401, 'Nejste přihlášeni. Přihlaste se prosím.');
 
   if (pathname === '/api/logout' && method === 'POST') {
-    db.prepare('DELETE FROM sessions WHERE token = ?').run(user.token);
-    res.setHeader('Set-Cookie', `${COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`);
+    await db.prepare('DELETE FROM sessions WHERE token = ?').run(user.token);
+    res.setHeader('Set-Cookie', `${COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${COOKIE_SECURE ? '; Secure' : ''}`);
     return sendJson(res, 200, { ok: true });
   }
 
@@ -370,13 +375,13 @@ async function handleApi(req, res, url) {
     if (next.length < 6) throw new HttpError(400, 'Nové heslo musí mít alespoň 6 znaků.');
     if (next.length > 128) throw new HttpError(400, 'Nové heslo je příliš dlouhé.');
 
-    const row = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(user.id);
+    const row = await db.prepare('SELECT password_hash FROM users WHERE id = ?').get(user.id);
     if (!row || !verifyPassword(current, row.password_hash)) {
       throw new HttpError(400, 'Současné heslo není správné.');
     }
 
-    db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(next), user.id);
-    db.prepare('DELETE FROM sessions WHERE user_id = ? AND token <> ?').run(user.id, user.token);
+    await db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(next), user.id);
+    await db.prepare('DELETE FROM sessions WHERE user_id = ? AND token <> ?').run(user.id, user.token);
     return sendJson(res, 200, { ok: true });
   }
 
@@ -389,12 +394,12 @@ async function handleApi(req, res, url) {
   }
 
   if (pathname === '/api/overview' && method === 'GET') {
-    return sendJson(res, 200, overviewPayload());
+    return sendJson(res, 200, await overviewPayload());
   }
 
   /* materials */
   if (pathname === '/api/materials' && method === 'GET') {
-    return sendJson(res, 200, { materials: stockRows() });
+    return sendJson(res, 200, { materials: await stockRows() });
   }
 
   if (pathname === '/api/materials' && method === 'POST') {
@@ -407,7 +412,7 @@ async function handleApi(req, res, url) {
     const note = text(body.note, 'poznámka', { max: 300 });
 
     try {
-      const result = db.prepare(`
+      const result = await db.prepare(`
         INSERT INTO materials (code, name, unit, category, min_stock, note, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)
       `).run(code, name, unit, category, minStock, note, new Date().toISOString());
@@ -422,7 +427,7 @@ async function handleApi(req, res, url) {
 
   /* sites */
   if (pathname === '/api/sites' && method === 'GET') {
-    const sites = db.prepare(`
+    const sites = await db.prepare(`
       SELECT s.id, s.code, s.name, s.address, s.status, s.created_at,
              (SELECT COUNT(*) FROM issues i
                WHERE i.site_id = s.id
@@ -447,7 +452,7 @@ async function handleApi(req, res, url) {
     const status = oneOf(body.status ?? 'aktivni', 'stav', SITE_STATUSES);
 
     try {
-      const result = db.prepare(`
+      const result = await db.prepare(`
         INSERT INTO sites (code, name, address, status, created_at) VALUES (?, ?, ?, ?, ?)
       `).run(code, name, address, status, new Date().toISOString());
       return sendJson(res, 201, { ok: true, id: Number(result.lastInsertRowid) });
@@ -462,8 +467,8 @@ async function handleApi(req, res, url) {
   const siteStockMatch = pathname.match(/^\/api\/sites\/(\d+)\/stock$/);
   if (siteStockMatch && method === 'GET') {
     const siteId = Number(siteStockMatch[1]);
-    ensureExists('sites', siteId, 'stavba');
-    const items = db.prepare(`
+    await ensureExists('sites', siteId, 'stavba');
+    const items = (await db.prepare(`
       SELECT x.material_id, x.material_code, x.material_name, x.unit,
              SUM(x.qty) AS qty, MAX(x.last_date) AS last_issued
       FROM (
@@ -481,13 +486,13 @@ async function handleApi(req, res, url) {
       GROUP BY x.material_id
       HAVING SUM(x.qty) > 0
       ORDER BY x.material_name COLLATE NOCASE
-    `).all(siteId, siteId).map((row) => ({ ...row, qty: round3(row.qty) }));
+    `).all(siteId, siteId)).map((row) => ({ ...row, qty: round3(row.qty) }));
     return sendJson(res, 200, { items });
   }
 
   /* workers */
   if (pathname === '/api/workers' && method === 'GET') {
-    const workers = db.prepare(`
+    const workers = await db.prepare(`
       SELECT w.id, w.name, w.position, w.phone, w.active, w.site_id, s.name AS site_name,
              (SELECT COUNT(*) FROM issues i
                WHERE i.worker_id = w.id
@@ -508,10 +513,10 @@ async function handleApi(req, res, url) {
     let siteId = null;
     if (body.site_id !== null && body.site_id !== undefined && body.site_id !== '') {
       siteId = id(body.site_id, 'stavba');
-      ensureExists('sites', siteId, 'stavba');
+      await ensureExists('sites', siteId, 'stavba');
     }
 
-    const result = db.prepare(`
+    const result = await db.prepare(`
       INSERT INTO workers (name, position, site_id, phone, active, created_at)
       VALUES (?, ?, ?, ?, 1, ?)
     `).run(name, position, siteId, phone, new Date().toISOString());
@@ -521,7 +526,7 @@ async function handleApi(req, res, url) {
   /* receipts */
   if (pathname === '/api/receipts' && method === 'GET') {
     const limit = Math.min(Number(url.searchParams.get('limit')) || 25, 500);
-    const receipts = db.prepare(`
+    const receipts = await db.prepare(`
       SELECT r.id, r.qty, r.supplier, r.document_no, r.received_on, r.note, r.created_at,
              m.name AS material_name, m.code AS material_code, m.unit, u.name AS user_name,
              EXISTS (SELECT 1 FROM stornos st
@@ -538,14 +543,14 @@ async function handleApi(req, res, url) {
   if (pathname === '/api/receipts' && method === 'POST') {
     const body = await readBody(req);
     const materialId = id(body.material_id, 'materiál');
-    ensureExists('materials', materialId, 'materiál');
+    await ensureExists('materials', materialId, 'materiál');
     const qty = number(body.qty, 'množství');
     const supplier = text(body.supplier, 'dodavatel', { max: 120 });
     const documentNo = text(body.document_no, 'číslo dokladu', { max: 60 });
     const receivedOn = date(body.received_on, 'datum příjmu');
     const note = text(body.note, 'poznámka', { max: 300 });
 
-    const result = db.prepare(`
+    const result = await db.prepare(`
       INSERT INTO receipts (material_id, qty, supplier, document_no, received_on, note, created_by, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `).run(materialId, qty, supplier, documentNo, receivedOn, note, user.id, new Date().toISOString());
@@ -555,7 +560,7 @@ async function handleApi(req, res, url) {
   /* issues */
   if (pathname === '/api/issues' && method === 'GET') {
     const limit = Math.min(Number(url.searchParams.get('limit')) || 25, 500);
-    const issues = db.prepare(`
+    const issues = await db.prepare(`
       SELECT i.id, i.qty, i.issued_on, i.note, i.created_at,
              m.name AS material_name, m.code AS material_code, m.unit,
              s.name AS site_name, w.name AS worker_name, u.name AS user_name,
@@ -575,21 +580,21 @@ async function handleApi(req, res, url) {
   if (pathname === '/api/issues' && method === 'POST') {
     const body = await readBody(req);
     const materialId = id(body.material_id, 'materiál');
-    ensureExists('materials', materialId, 'materiál');
+    await ensureExists('materials', materialId, 'materiál');
     const siteId = id(body.site_id, 'stavba');
-    ensureExists('sites', siteId, 'stavba');
+    await ensureExists('sites', siteId, 'stavba');
 
     let workerId = null;
     if (body.worker_id !== null && body.worker_id !== undefined && body.worker_id !== '') {
       workerId = id(body.worker_id, 'dělník');
-      ensureExists('workers', workerId, 'dělník');
+      await ensureExists('workers', workerId, 'dělník');
     }
 
     const qty = number(body.qty, 'množství');
     const issuedOn = date(body.issued_on, 'datum výdeje');
     const note = text(body.note, 'poznámka', { max: 300 });
 
-    const stockRow = materialStock(materialId);
+    const stockRow = await materialStock(materialId);
     if (!stockRow) throw new HttpError(400, 'Vybraný materiál neexistuje.');
 
     if (qty > stockRow.stock + 1e-9) {
@@ -599,7 +604,7 @@ async function handleApi(req, res, url) {
       );
     }
 
-    const result = db.prepare(`
+    const result = await db.prepare(`
       INSERT INTO issues (material_id, qty, site_id, worker_id, issued_on, note, created_by, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `).run(materialId, qty, siteId, workerId, issuedOn, note, user.id, new Date().toISOString());
@@ -629,13 +634,13 @@ async function handleApi(req, res, url) {
       to: q.get('to') ? String(q.get('to')) : '',
       limit: q.get('limit') ? Number(q.get('limit')) : 500,
     };
-    return sendJson(res, 200, { movements: movementRows(filters) });
+    return sendJson(res, 200, { movements: await movementRows(filters) });
   }
 
   /* users (admin only) */
   if (pathname === '/api/users' && method === 'GET') {
     if (user.role !== 'spravce') throw new HttpError(403, 'Uživatele může prohlížet pouze správce.');
-    const users = db.prepare(`
+    const users = await db.prepare(`
       SELECT id, username, name, role, created_at FROM users ORDER BY name COLLATE NOCASE
     `).all();
     return sendJson(res, 200, { users });
@@ -654,7 +659,7 @@ async function handleApi(req, res, url) {
     const role = oneOf(body.role, 'role', ROLES);
 
     try {
-      const result = db.prepare(`
+      const result = await db.prepare(`
         INSERT INTO users (username, name, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?)
       `).run(username, name, hashPassword(password), role, new Date().toISOString());
       return sendJson(res, 201, { ok: true, id: Number(result.lastInsertRowid) });
@@ -721,18 +726,33 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, HOST, () => {
-  console.log('');
-  console.log('  BARA – sklad a výdej materiálu');
-  console.log(`  Server běží na http://localhost:${PORT}`);
-  console.log('');
-  console.log('  Demo přístupy:');
-  console.log('    správce:   spravce / spravce123');
-  console.log('    kontrolor: kontrolor / kontrolor123');
-  console.log('');
-  console.log('  Ukončení: Ctrl+C');
+ready.then(() => {
+  server.listen(PORT, HOST, () => {
+    console.log('');
+    console.log('  BARA – sklad a výdej materiálu');
+    console.log(`  Server běží na http://localhost:${PORT}`);
+    console.log(`  Databáze: ${process.env.TURSO_DATABASE_URL ? 'Turso (vzdálená)' : 'lokální SQLite'}`);
+    console.log('');
+    console.log('  Demo přístupy:');
+    console.log('    správce:   spravce / spravce123');
+    console.log('    kontrolor: kontrolor / kontrolor123');
+    console.log('');
+    console.log('  Ukončení: Ctrl+C');
+  });
+}).catch((err) => {
+  console.error('[db] Nepodařilo se inicializovat databázi:', err);
+  process.exit(1);
 });
 
-process.on('SIGINT', () => {
-  server.close(() => process.exit(0));
-});
+async function shutdown() {
+  server.close(async () => {
+    try {
+      await db.close();
+    } finally {
+      process.exit(0);
+    }
+  });
+}
+
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);

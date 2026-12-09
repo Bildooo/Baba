@@ -5,9 +5,15 @@
   "description": "BARA – evidence stavebního materiálu, sklad a výdej",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "start:env": "node --env-file=.env server.js",
+    "migrate": "node scripts/migrate-to-turso.js",
+    "backup": "node scripts/backup-from-turso.js"
   },
   "engines": {
     "node": ">=22.13"
+  },
+  "dependencies": {
+    "@libsql/client": "^0.18.0"
   }
 }

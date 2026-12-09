@@ -23,20 +23,21 @@ dvě role – správce skladu a kontrolora (pouze prohlížení).
 - **Změna hesla** – každý přihlášený uživatel si může změnit vlastní heslo
   (ikona klíče v horní liště).
 
-## Rychlé spuštění
+## Rychlé spuštění (lokálně)
 
 1. Nainstalujte **Node.js 22.13 nebo novější** (https://nodejs.org).
 2. Ve složce aplikace spusťte dvojklikem **`start.bat`**.
+   Ten při prvním spuštění sám nainstaluje závislosti a spustí server.
    Nebo v terminálu:
 
    ```bash
+   npm install
    npm start
    ```
 
 3. Otevřete **http://localhost:3000**.
 
 Okno s běžícím serverem nechte otevřené – zavřením okna se aplikace vypne.
-Aplikace nemá žádné externí závislosti, není potřeba spouštět `npm install`.
 Při prvním spuštění se automaticky vytvoří databáze `data/sklad.db` a naplní
 se ukázkovými daty.
 
@@ -79,9 +80,95 @@ Oprávnění se kontrolují na serveru, nejen skrytím formulářů v prohlíže
   byl částečně vydán). V takovém případě nejprve stornujte příslušné výdeje.
 - Každý pohyb lze stornovat pouze jednou; akci nelze vzít zpět.
 
-## Kde jsou data a jak je zálohovat
+## Nasazení na internet zdarma (Render + Turso)
 
-- Všechna data jsou v souboru **`data/sklad.db`** (SQLite).
+Aplikace se skládá ze dvou částí:
+
+- **Render** – spustí samotný Node.js server (bezplatný tarif, adresa
+  `https://neco.onrender.com`).
+- **Turso** – hostovaná SQLite databáze, takže data přežijí restart i deploy
+  (bezplatný tarif s limity).
+
+Soubor `render.yaml` už obsahuje připravenou konfiguraci služby.
+
+### 1. Vytvoření databáze Turso
+
+1. Přihlaste se na **https://app.turso.tech** (lze přes GitHub).
+2. Vytvořte databázi, název např. `bara` a region co nejblíž (Frankfurt).
+3. Zkopírujte **Database URL** – začíná `libsql://`.
+4. Vytvořte **token** s právem čtení i zápisu (Create Token / Database Token)
+   a zkopírujte ho. Token se zobrazí jen jednou.
+
+### 2. Nasazení na Render
+
+1. Přihlaste se na **https://render.com** (lze přes GitHub).
+2. **New → Blueprint**, vyberte repozitář `Bildooo/Baba` a potvrďte.
+   Render přečte `render.yaml` a nabídne službu `bara-sklad`.
+3. Doplňte proměnné prostředí:
+   - `TURSO_DATABASE_URL` – adresa `libsql://...` z Turso
+   - `TURSO_AUTH_TOKEN` – token z Turso
+4. Potvrďte **Apply / Deploy** a počkejte na první build.
+5. Aplikace poběží na adrese typu `https://bara-sklad.onrender.com`.
+
+> Pokud Blueprint nepůjde použít, vytvořte ručně **New → Web Service**:
+> build command `npm ci`, start command `npm start`, a stejné dvě proměnné
+> prostředí. `HOST` a `COOKIE_SECURE` už nastaví `render.yaml`; při ručním
+> nastavení je doplňte také (`HOST=0.0.0.0`, `COOKIE_SECURE=1`).
+
+Při prvním startu se schéma databáze vytvoří automaticky. Pokud je databáze
+prázdná, vloží se i ukázková data. Pak se přihlaste a **změňte hesla**.
+
+### 3. Přenesení stávajících dat z počítače
+
+Pokud už máte v aplikaci ostrá data a nechcete začínat s ukázkovými, spusťte
+migraci **dřív, než aplikaci na Renderu poprvé otevřete**:
+
+```powershell
+$env:TURSO_DATABASE_URL = "libsql://nazev.turso.io"
+$env:TURSO_AUTH_TOKEN   = "vas_token"
+npm install
+npm run migrate
+```
+
+Skript zkopíruje uživatele, materiály, stavby, dělníky, příjmy, výdeje i storna.
+Když už vzdálená databáze nějaká data obsahuje, skript se zastaví. Přepsání
+vynutíte parametrem `--force` (smaže vzdálená data).
+
+### 4. Zálohy
+
+Databáze v Turso se zálohuje stažením do počítače:
+
+```powershell
+$env:TURSO_DATABASE_URL = "libsql://nazev.turso.io"
+$env:TURSO_AUTH_TOKEN   = "vas_token"
+npm run backup
+```
+
+Vznikne soubor `backups/sklad-<datum>-<cas>.db`, což je běžná SQLite databáze.
+Zálohu doporučuji dělat pravidelně (např. jednou týdně).
+
+### Bezplatné limity a co od nich čekat
+
+- **Render Free** po asi 15 minutách nečinnosti usne. První otevření pak může
+  trvat desítky sekund, než se server probudí. Data v Turso to neovlivní.
+- **Turso Free** má limity na objem dat a počet operací. Pro malou evidenci
+  obvykle stačí; konkrétní čísla se mohou měnit, sledujte dashboard.
+- Free tarify nejsou záruka dostupnosti. Pro ostrý každodenní provoz je
+  vhodnější malý placený server nebo trvalý disk (řádově stovky Kč měsíčně).
+
+### Jiné varianty hostingu
+
+- **Vlastní počítač + Cloudflare Tunnel** – zdarma, ale počítač musí být
+  zapnutý a online.
+- **VPS (Hetzner, Oracle Always Free)** – aplikace i lokální SQLite na jednom
+  místě, žádná migrace databáze; Oracle Always Free je zdarma, Hetzner placený.
+- **Vercel** – vyžadoval by přepsání serveru do serverless funkcí; pro tuto
+  aplikaci není vhodný.
+
+## Kde jsou data a jak je zálohovat (lokální provoz)
+
+- Bez nastavených `TURSO_*` proměnných jsou všechna data v souboru
+  **`data/sklad.db`** (SQLite).
 - Zálohu pořídíte zkopírováním celé složky `data/` při zastaveném serveru.
 - Obnovení provedete nahrazením složky `data/` zálohou.
 - Smazáním složky `data/` při zastaveném serveru vrátíte aplikaci do stavu
@@ -89,38 +176,49 @@ Oprávnění se kontrolují na serveru, nejen skrytím formulářů v prohlíže
 - Aplikace je umístěná ve složce OneDrive. Pro ostrý provoz doporučuji složku
   mimo synchronizaci (nebo synchronizaci během práce pozastavit), aby sync
   nezasahoval do souborů SQLite.
+- Při provozu na Turso viz část **Zálohy** výše.
 
 ## Struktura projektu
 
 ```
-server.js          HTTP server, API, přihlašování a oprávnění
-db.js              databáze SQLite, tabulky (včetně storna), ukázková data
+server.js                 HTTP server, API, přihlašování a oprávnění
+db.js                     databázová vrstva (lokální SQLite nebo Turso), ukázková data
+schema.js                 schéma tabulek (společné pro aplikaci a skripty)
+scripts/
+  migrate-to-turso.js     překopírování lokální databáze do Turso
+  backup-from-turso.js    stažení dat z Turso do záložního souboru
 public/
-  index.html       vstupní stránka
-  styles.css       vzhled aplikace
-  app.js           přihlášení, navigace, sdílené komponenty
-  pages-ops.js     přehled, příjem, výdej, historie pohybů
-  pages-admin.js   materiály, stavby, dělníci, uživatelé
+  index.html              vstupní stránka
+  styles.css              vzhled aplikace
+  app.js                  přihlášení, navigace, sdílené komponenty
+  pages-ops.js            přehled, příjem, výdej, historie pohybů
+  pages-admin.js          materiály, stavby, dělníci, uživatelé
 data/
-  sklad.db         databáze (vytvoří se při prvním spuštění)
-start.bat          pohodlné spuštění ve Windows
+  sklad.db                lokální databáze (vytvoří se při prvním spuštění)
+render.yaml               konfigurace nasazení na Render
+.env.example              ukázka proměnných prostředí
+start.bat                 pohodlné spuštění ve Windows
 ```
 
 ## Technické poznámky
 
-- Server používá pouze vestavěné moduly Node.js (`node:http`, `node:sqlite`,
-  `node:crypto`), proto nejsou potřeba žádné balíčky.
-- Node.js 22 zobrazuje u SQLite hlášku `ExperimentalWarning`; na funkci
+- Server používá vestavěné moduly Node.js (`node:http`, `node:crypto`) a jedinou
+  závislost `@libsql/client`, která umí jak lokální SQLite soubor, tak Turso.
+- Databáze se vybere podle proměnné `TURSO_DATABASE_URL`: když je prázdná,
+  použije se `data/sklad.db`; když začíná `libsql://`, použije se Turso.
+- Node.js 22 může u SQLite zobrazit hlášku `ExperimentalWarning`; na funkci
   aplikace to nemá vliv.
 - Výchozí adresa je `127.0.0.1:3000` (přístup pouze z tohoto počítače).
   Port lze změnit proměnnou prostředí `PORT`, rozhraní proměnnou `HOST`
   (např. `HOST=0.0.0.0` pro přístup z jiných zařízení v síti).
-- Přihlašovací relace je uložená v HttpOnly cookie a platí 7 dní.
+- Přihlašovací relace je uložená v HttpOnly cookie a platí 7 dní. Na HTTPS
+  se cookie označí jako `Secure` (proměnná `COOKIE_SECURE=1`).
 - Hesla jsou v databázi uložená jako hash (scrypt), nikoli v otevřené podobě.
+- Lokální konfiguraci lze dát do souboru `.env` (podle `.env.example`) a spustit
+  `npm run start:env`. Na Renderu se proměnné nastavují v dashboardu.
 
 ### Pro ostrý provoz
 
 - Změňte výchozí hesla a vytvořte si vlastní uživatele.
-- Pokud aplikace poběží mimo tento počítač, použijte HTTPS (např. reverzní
-  proxy) a silná hesla.
-- Zálohujte složku `data/` a udržujte Node.js aktuální.
+- Používejte HTTPS (Render ho nabízí automaticky) a silná hesla.
+- Pravidelně zálohujte databázi a udržujte Node.js aktuální.
