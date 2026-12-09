@@ -178,6 +178,24 @@ načítají automaticky.
 - Free tarify nejsou záruka dostupnosti. Pro ostrý každodenní provoz je
   vhodnější malý placený server nebo trvalý disk (řádově stovky Kč měsíčně).
 
+### 5. Vyčištění ukázkových dat
+
+Až budete chtít začít s vlastními materiály a stavbami, smažte ukázková data.
+Uživatelské účty zůstanou zachované.
+
+```powershell
+npm run backup                    # nejdřív záloha
+npm run clear-data -- --dry-run   # jen ukáže, co by se smazalo
+npm run clear-data -- --yes       # skutečně smaže
+```
+
+Smaže materiály, stavby, dělníky, příjmy, výdeje a storna. Přihlašovací účty
+i přihlášené relace zůstávají. Cíl se bere z `.env`; bez `TURSO_DATABASE_URL`
+se vyčistí lokální `data/sklad.db`.
+
+Potom v aplikaci přidejte vlastní materiály (sekce **Materiály**) a stavby
+(sekce **Stavby**) a případně dělníky.
+
 ### Jiné varianty hostingu
 
 - **Vlastní počítač + Cloudflare Tunnel** – zdarma, ale počítač musí být
@@ -210,6 +228,7 @@ env.js                    načtení volitelného .env
 scripts/
   migrate-to-turso.js     překopírování lokální databáze do Turso
   backup-from-turso.js    stažení dat z Turso do záložního souboru
+  clear-data.js           smazání ukázkových dat (účty zůstávají)
   schedule-backup.ps1     naplánování denní zálohy ve Windows
 public/
   index.html              vstupní stránka
