@@ -87,13 +87,63 @@ const SCHEMA = `
     UNIQUE (movement_type, movement_id)
   );
 
+  CREATE TABLE IF NOT EXISTS tools (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    code       TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    name       TEXT NOT NULL,
+    category   TEXT NOT NULL DEFAULT 'Ostatní',
+    total_qty  REAL NOT NULL DEFAULT 0 CHECK (total_qty >= 0),
+    note       TEXT NOT NULL DEFAULT '',
+    active     INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS tool_loans (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    tool_id    INTEGER NOT NULL REFERENCES tools(id),
+    qty        REAL NOT NULL CHECK (qty > 0),
+    worker_id  INTEGER REFERENCES workers(id) ON DELETE SET NULL,
+    site_id    INTEGER REFERENCES sites(id) ON DELETE SET NULL,
+    loaned_on  TEXT NOT NULL,
+    due_on     TEXT,
+    note       TEXT NOT NULL DEFAULT '',
+    created_by INTEGER REFERENCES users(id),
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS tool_returns (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    loan_id     INTEGER NOT NULL REFERENCES tool_loans(id) ON DELETE CASCADE,
+    tool_id     INTEGER NOT NULL REFERENCES tools(id),
+    qty         REAL NOT NULL CHECK (qty > 0),
+    returned_on TEXT NOT NULL,
+    condition   TEXT NOT NULL DEFAULT '',
+    note        TEXT NOT NULL DEFAULT '',
+    created_by  INTEGER REFERENCES users(id),
+    created_at  TEXT NOT NULL
+  );
+
   CREATE INDEX IF NOT EXISTS idx_receipts_material ON receipts(material_id);
   CREATE INDEX IF NOT EXISTS idx_issues_material ON issues(material_id);
   CREATE INDEX IF NOT EXISTS idx_issues_site ON issues(site_id);
   CREATE INDEX IF NOT EXISTS idx_stornos_material ON stornos(movement_type, material_id);
   CREATE INDEX IF NOT EXISTS idx_stornos_site ON stornos(movement_type, site_id);
+  CREATE INDEX IF NOT EXISTS idx_tool_loans_tool ON tool_loans(tool_id);
+  CREATE INDEX IF NOT EXISTS idx_tool_loans_worker ON tool_loans(worker_id);
+  CREATE INDEX IF NOT EXISTS idx_tool_returns_loan ON tool_returns(loan_id);
 `;
 
-const TABLES = ['users', 'materials', 'sites', 'workers', 'receipts', 'issues', 'stornos'];
+const TABLES = [
+  'users',
+  'materials',
+  'sites',
+  'workers',
+  'receipts',
+  'issues',
+  'stornos',
+  'tools',
+  'tool_loans',
+  'tool_returns',
+];
 
 module.exports = { SCHEMA, TABLES };

@@ -1,8 +1,8 @@
 'use strict';
 
 /*
- * Vyčistí ukázková data z databáze – materiály, stavby, dělníky a všechny
- * pohyby (příjmy, výdeje, storna). Uživatelské účty zůstávají zachované.
+ * Vyčistí ukázková data z databáze – materiály, stavby, dělníky, nářadí
+ * a všechny pohyby (příjmy, výdeje, storna, výpůjčky). Účty zůstávají.
  *
  * Použití (Windows PowerShell):
  *   npm run backup              # nejdřív záloha
@@ -29,7 +29,17 @@ const CONFIRMED = process.argv.includes('--yes');
 const DRY_RUN = process.argv.includes('--dry-run');
 
 /* Pořadí je kvůli cizím klíčům: nejdřív závislé tabulky, nakonec rodiče. */
-const DELETE_ORDER = ['stornos', 'receipts', 'issues', 'workers', 'materials', 'sites'];
+const DELETE_ORDER = [
+  'tool_returns',
+  'tool_loans',
+  'stornos',
+  'receipts',
+  'issues',
+  'tools',
+  'workers',
+  'materials',
+  'sites',
+];
 const KEEP = ['users', 'sessions'];
 
 function fail(message) {
@@ -57,7 +67,7 @@ async function main() {
   if (!CONFIRMED && !DRY_RUN) {
     console.log('');
     console.log('Tento příkaz smaže VŠECHNA ukázková data:');
-    console.log('  materiály, stavby, dělníky, příjmy, výdeje a storna.');
+    console.log('  materiály, stavby, dělníky, příjmy, výdeje, storna a nářadí.');
     console.log('Uživatelské účty zůstanou zachované.');
     console.log('');
     console.log('Nejdřív si udělejte zálohu:  npm run backup');

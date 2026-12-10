@@ -175,6 +175,28 @@ async function materialStock(materialId) {
   return { ...row, received, issued, stock: round3(received - issued) };
 }
 
+async function toolRows() {
+  const rows = await db.prepare(`
+    SELECT t.id, t.code, t.name, t.category, t.total_qty, t.note, t.active, t.created_at,
+           COALESCE((SELECT SUM(l.qty) FROM tool_loans l WHERE l.tool_id = t.id), 0)
+             - COALESCE((SELECT SUM(r.qty) FROM tool_returns r WHERE r.tool_id = t.id), 0) AS loaned,
+           (SELECT COUNT(*) FROM tool_loans l WHERE l.tool_id = t.id) AS loans_count
+    FROM tools t
+    ORDER BY t.name COLLATE NOCASE
+  `).all();
+
+  return rows.map((row) => {
+    const total = round3(row.total_qty);
+    const loaned = round3(row.loaned);
+    return {
+      ...row,
+      total_qty: total,
+      loaned,
+      available: round3(total - loaned),
+    };
+  });
+}
+
 /* ---------- demo data ---------- */
 
 async function seed() {
@@ -319,6 +341,7 @@ module.exports = {
   verifyPassword,
   stockRows,
   materialStock,
+  toolRows,
   round3,
   localDate,
 };

@@ -4,7 +4,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { db, ready, verifyPassword, hashPassword, stockRows, materialStock, round3, localDate } = require('./db');
+const { db, ready, verifyPassword, hashPassword, stockRows, materialStock, toolRows, round3, localDate } = require('./db');
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -611,6 +611,171 @@ async function handleApi(req, res, url) {
     return sendJson(res, 201, { ok: true, id: Number(result.lastInsertRowid) });
   }
 
+  /* tools – nářadí a výpůjčky */
+  if (pathname === '/api/tools' && method === 'GET') {
+    return sendJson(res, 200, { tools: await toolRows() });
+  }
+
+  if (pathname === '/api/tools' && method === 'POST') {
+    const body = await readBody(req);
+    const code = text(body.code, 'kód nářadí', { required: true, max: 30 }).toUpperCase();
+    const name = text(body.name, 'název nářadí', { required: true, max: 120 });
+    const category = text(body.category, 'kategorie', { max: 60 }) || 'Ostatní';
+    const totalQty = number(body.total_qty, 'celkový počet', { min: 0.001 });
+    const note = text(body.note, 'poznámka', { max: 300 });
+
+    try {
+      const result = await db.prepare(`
+        INSERT INTO tools (code, name, category, total_qty, note, active, created_at)
+        VALUES (?, ?, ?, ?, ?, 1, ?)
+      `).run(code, name, category, totalQty, note, new Date().toISOString());
+      return sendJson(res, 201, { ok: true, id: Number(result.lastInsertRowid) });
+    } catch (err) {
+      if (String(err.message).includes('UNIQUE')) {
+        throw new HttpError(409, `Nářadí s kódem „${code}“ už existuje.`);
+      }
+      throw err;
+    }
+  }
+
+  if (pathname === '/api/tool-loans' && method === 'GET') {
+    const limit = Math.min(Number(url.searchParams.get('limit')) || 500, 2000);
+    const openOnly = url.searchParams.get('open') === '1';
+    const rows = await db.prepare(`
+      SELECT l.id, l.tool_id, l.qty, l.loaned_on, l.due_on, l.note, l.created_at,
+             t.code AS tool_code, t.name AS tool_name,
+             w.name AS worker_name, s.name AS site_name, u.name AS user_name,
+             COALESCE((SELECT SUM(r.qty) FROM tool_returns r WHERE r.loan_id = l.id), 0) AS returned_qty
+      FROM tool_loans l
+      JOIN tools t ON t.id = l.tool_id
+      LEFT JOIN workers w ON w.id = l.worker_id
+      LEFT JOIN sites s ON s.id = l.site_id
+      LEFT JOIN users u ON u.id = l.created_by
+      ORDER BY l.loaned_on DESC, l.id DESC
+      LIMIT ?
+    `).all(limit);
+
+    const today = localDate();
+    const loans = rows.map((row) => {
+      const qty = round3(row.qty);
+      const returned = round3(row.returned_qty);
+      const outstanding = round3(qty - returned);
+      return {
+        ...row,
+        qty,
+        returned_qty: returned,
+        outstanding,
+        open: outstanding > 1e-9,
+        overdue: outstanding > 1e-9 && row.due_on ? String(row.due_on) < today : false,
+      };
+    }).filter((row) => !openOnly || row.open);
+
+    return sendJson(res, 200, { loans });
+  }
+
+  if (pathname === '/api/tool-loans' && method === 'POST') {
+    const body = await readBody(req);
+    const toolId = id(body.tool_id, 'nářadí');
+    const tool = await db.prepare('SELECT * FROM tools WHERE id = ?').get(toolId);
+    if (!tool) throw new HttpError(400, 'Vybrané nářadí neexistuje.');
+
+    const qty = number(body.qty, 'množství');
+    const workerId = id(body.worker_id, 'dělník');
+    const worker = await db.prepare('SELECT id, site_id FROM workers WHERE id = ?').get(workerId);
+    if (!worker) throw new HttpError(400, 'Vybraný dělník neexistuje.');
+
+    let siteId = null;
+    if (body.site_id !== null && body.site_id !== undefined && body.site_id !== '') {
+      siteId = id(body.site_id, 'stavba');
+      await ensureExists('sites', siteId, 'stavba');
+    } else if (worker.site_id) {
+      siteId = Number(worker.site_id);
+    }
+
+    const loanedOn = date(body.loaned_on, 'datum výpůjčky');
+    let dueOn = null;
+    if (body.due_on) {
+      dueOn = date(body.due_on, 'termín vrácení');
+      if (dueOn < loanedOn) {
+        throw new HttpError(400, 'Termín vrácení nemůže být dřív než datum výpůjčky.');
+      }
+    }
+    const note = text(body.note, 'poznámka', { max: 300 });
+
+    const usage = await db.prepare(`
+      SELECT COALESCE((SELECT SUM(qty) FROM tool_loans WHERE tool_id = ?), 0)
+           - COALESCE((SELECT SUM(qty) FROM tool_returns WHERE tool_id = ?), 0) AS loaned
+    `).get(toolId, toolId);
+    const available = round3(Number(tool.total_qty) - Number(usage.loaned));
+    if (qty > available + 1e-9) {
+      throw new HttpError(
+        400,
+        `K dispozici je pouze ${nf.format(Math.max(available, 0))} ks. Nelze půjčit ${nf.format(qty)} ks.`
+      );
+    }
+
+    const result = await db.prepare(`
+      INSERT INTO tool_loans
+        (tool_id, qty, worker_id, site_id, loaned_on, due_on, note, created_by, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(toolId, qty, workerId, siteId, loanedOn, dueOn, note, user.id, new Date().toISOString());
+    return sendJson(res, 201, { ok: true, id: Number(result.lastInsertRowid) });
+  }
+
+  const toolReturnMatch = pathname.match(/^\/api\/tool-loans\/(\d+)\/returns$/);
+  if (toolReturnMatch && method === 'POST') {
+    const loanId = Number(toolReturnMatch[1]);
+    const loan = await db.prepare('SELECT * FROM tool_loans WHERE id = ?').get(loanId);
+    if (!loan) throw new HttpError(404, 'Výpůjčka nebyla nalezena.');
+
+    const returnedRow = await db.prepare(
+      'SELECT COALESCE(SUM(qty), 0) AS c FROM tool_returns WHERE loan_id = ?'
+    ).get(loanId);
+    const outstanding = round3(Number(loan.qty) - Number(returnedRow.c));
+    if (outstanding <= 1e-9) {
+      throw new HttpError(409, 'Tato výpůjčka už je celá vrácená.');
+    }
+
+    const body = await readBody(req);
+    const qty = number(body.qty, 'vracené množství');
+    if (qty > outstanding + 1e-9) {
+      throw new HttpError(
+        400,
+        `Zbývá vrátit pouze ${nf.format(outstanding)} ks. Nelze vrátit ${nf.format(qty)} ks.`
+      );
+    }
+    const returnedOn = date(body.returned_on, 'datum vrácení');
+    const condition = text(body.condition, 'stav při vrácení', { max: 120 });
+    const note = text(body.note, 'poznámka', { max: 300 });
+
+    const result = await db.prepare(`
+      INSERT INTO tool_returns
+        (loan_id, tool_id, qty, returned_on, condition, note, created_by, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(loanId, loan.tool_id, qty, returnedOn, condition, note, user.id, new Date().toISOString());
+    return sendJson(res, 201, { ok: true, id: Number(result.lastInsertRowid) });
+  }
+
+  if (pathname === '/api/tool-returns' && method === 'GET') {
+    const limit = Math.min(Number(url.searchParams.get('limit')) || 100, 1000);
+    const returns = await db.prepare(`
+      SELECT r.id, r.loan_id, r.qty, r.returned_on, r.condition, r.note, r.created_at,
+             t.code AS tool_code, t.name AS tool_name,
+             w.name AS worker_name, s.name AS site_name,
+             u.name AS user_name, ui.name AS issued_by_name
+      FROM tool_returns r
+      JOIN tools t ON t.id = r.tool_id
+      JOIN tool_loans l ON l.id = r.loan_id
+      LEFT JOIN workers w ON w.id = l.worker_id
+      LEFT JOIN sites s ON s.id = l.site_id
+      LEFT JOIN users u ON u.id = r.created_by
+      LEFT JOIN users ui ON ui.id = l.created_by
+      ORDER BY r.returned_on DESC, r.id DESC
+      LIMIT ?
+    `).all(limit);
+    return sendJson(res, 200, { returns });
+  }
+
   /* storna */
   const receiptStornoMatch = pathname.match(/^\/api\/receipts\/(\d+)\/storno$/);
   if (receiptStornoMatch && method === 'POST') {
@@ -731,7 +896,7 @@ ready.then(() => {
     console.log('');
     console.log('  BARA – sklad a výdej materiálu');
     console.log(`  Server běží na http://localhost:${PORT}`);
-    console.log(`  Databáze: ${process.env.TURSO_DATABASE_URL ? 'Turso (vzdálená)' : 'lokální SQLite'}`);
+    console.log(`  Databáze: ${/^(libsql|https?):/i.test(process.env.TURSO_DATABASE_URL || '') ? 'Turso (vzdálená)' : 'lokální SQLite'}`);
     console.log('');
     console.log('  Demo přístupy:');
     console.log('    správce:   spravce / spravce123');

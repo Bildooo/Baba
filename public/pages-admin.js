@@ -487,6 +487,7 @@ const PAGES = {
   prehled: pageOverview,
   prijem: pagePrijem,
   vydej: pageVydej,
+  naradi: pageNaradi,
   pohyby: pagePohyby,
   materialy: pageMaterialy,
   stavby: pageStavby,
