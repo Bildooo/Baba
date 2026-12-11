@@ -489,6 +489,7 @@ const PAGES = {
   vydej: pageVydej,
   naradi: pageNaradi,
   pohyby: pagePohyby,
+  pokladna: pagePokladna,
   materialy: pageMaterialy,
   stavby: pageStavby,
   delnici: pageDelnici,

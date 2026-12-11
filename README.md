@@ -22,6 +22,9 @@ dvě role – správce skladu a kontrolora (pouze prohlížení).
 - **Nářadí a výpůjčky** – samostatná evidence nářadí, půjčování dělníkům
   s termínem vrácení, upozornění po termínu a vracení i po částech. U každé
   výpůjčky i vrácení je vidět, který správce akci provedl.
+- **Pokladní kniha** – evidence příjmů a výdajů v hotovosti. Přehled stavu
+  pokladny, měsíčních součtů, filtrování podle typu a data a storno chybného
+  záznamu opačným pohybem.
 - **Evidence** – materiály, stavby, dělníci, nářadí a uživatelé.
 - **Změna hesla** – každý přihlášený uživatel si může změnit vlastní heslo
   (ikona klíče v horní liště).
@@ -65,6 +68,7 @@ Nové uživatele vytváří správce v sekci **Uživatelé**.
 | Prohlížení přehledů a tabulek | ano | ano |
 | Příjem a výdej materiálu | ano | ne |
 | Půjčení a vrácení nářadí | ano | ne |
+| Zápis příjmů a výdajů do pokladní knihy | ano | ne |
 | Storno příjmu nebo výdeje | ano | ne |
 | Přidávání materiálů, staveb, dělníků, nářadí | ano | ne |
 | Správa uživatelů | ano | ne |
@@ -102,6 +106,22 @@ materiálu – půjčuje se dělníkům a vrací zpět.
 
 U aktivních výpůjček je vidět, kdo nářadí vydal; u vrácení, kdo je přijal.
 Půjčit a vracet může pouze správce skladu, kontrolor vše vidí.
+
+## Pokladní kniha
+
+Sekce **Pokladní kniha** slouží k evidenci hotovosti – příjmů a výdajů.
+
+1. Otevřete **Pokladní kniha** v části **Finance**.
+2. Ve formuláři **Nový záznam** vyberte typ (Příjem / Výdaj), datum, částku,
+   popis a volitelně kategorii, číslo dokladu a poznámku.
+3. Nahoře vidíte **stav pokladny** (příjmy minus výdaje) a letošní měsíční
+   příjmy a výdaje.
+4. Tabulku lze filtrovat podle typu pohybu a rozsahu dat.
+5. Chybný záznam lze **stornovat** – vytvoří se opačný pohyb s důvodem,
+   původní záznam zůstane v knize označený jako stornovaný.
+
+Zapisovat může pouze správce skladu, kontrolor vidí celou knihu, ale nic
+nemění.
 
 ## Nasazení na internet zdarma (Render + Turso)
 
@@ -212,8 +232,8 @@ npm run clear-data -- --dry-run   # jen ukáže, co by se smazalo
 npm run clear-data -- --yes       # skutečně smaže
 ```
 
-Smaže materiály, stavby, dělníky, nářadí, příjmy, výdeje, storna a výpůjčky.
-Přihlašovací účty
+Smaže materiály, stavby, dělníky, nářadí, příjmy, výdeje, storna, výpůjčky
+a záznamy pokladní knihy. Přihlašovací účty
 i přihlášené relace zůstávají. Cíl se bere z `.env`; bez `TURSO_DATABASE_URL`
 se vyčistí lokální `data/sklad.db`.
 

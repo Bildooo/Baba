@@ -1,8 +1,9 @@
 'use strict';
 
 /*
- * Vyčistí ukázková data z databáze – materiály, stavby, dělníky, nářadí
- * a všechny pohyby (příjmy, výdeje, storna, výpůjčky). Účty zůstávají.
+ * Vyčistí ukázková data z databáze – materiály, stavby, dělníky, nářadí,
+ * pokladní knihu a všechny pohyby (příjmy, výdeje, storna, výpůjčky).
+ * Účty zůstávají.
  *
  * Použití (Windows PowerShell):
  *   npm run backup              # nejdřív záloha
@@ -30,6 +31,7 @@ const DRY_RUN = process.argv.includes('--dry-run');
 
 /* Pořadí je kvůli cizím klíčům: nejdřív závislé tabulky, nakonec rodiče. */
 const DELETE_ORDER = [
+  'cash_entries',
   'tool_returns',
   'tool_loans',
   'stornos',
@@ -67,7 +69,7 @@ async function main() {
   if (!CONFIRMED && !DRY_RUN) {
     console.log('');
     console.log('Tento příkaz smaže VŠECHNA ukázková data:');
-    console.log('  materiály, stavby, dělníky, příjmy, výdeje, storna a nářadí.');
+    console.log('  materiály, stavby, dělníky, příjmy, výdeje, storna, nářadí a pokladnu.');
     console.log('Uživatelské účty zůstanou zachované.');
     console.log('');
     console.log('Nejdřív si udělejte zálohu:  npm run backup');
@@ -81,7 +83,14 @@ async function main() {
   const client = createClient({ url: DB_URL, authToken: TURSO_TOKEN || undefined });
 
   try {
-    const before = await counts(client, [...DELETE_ORDER, ...KEEP]);
+    const existingRows = await client.execute(
+      "SELECT name FROM sqlite_master WHERE type = 'table'"
+    );
+    const existing = new Set(existingRows.rows.map((row) => String(row.name)));
+    const clearTables = DELETE_ORDER.filter((table) => existing.has(table));
+    const keepTables = KEEP.filter((table) => existing.has(table));
+
+    const before = await counts(client, [...clearTables, ...keepTables]);
     printCounts('\nStav před vyčištěním:', before);
 
     if (DRY_RUN) {
@@ -90,12 +99,17 @@ async function main() {
       return;
     }
 
+    /* Storno záznamy pokladny odkazují samy na sebe – nejdřív děti. */
+    if (existing.has('cash_entries')) {
+      await client.execute('DELETE FROM "cash_entries" WHERE "storno_of" IS NOT NULL');
+    }
+
     await client.batch(
-      DELETE_ORDER.map((table) => ({ sql: `DELETE FROM "${table}"`, args: [] })),
+      clearTables.map((table) => ({ sql: `DELETE FROM "${table}"`, args: [] })),
       'write'
     );
 
-    const after = await counts(client, [...DELETE_ORDER, ...KEEP]);
+    const after = await counts(client, [...clearTables, ...keepTables]);
     printCounts('\nStav po vyčištění:', after);
 
     console.log('\nHotovo. Ukázková data jsou smazaná, přihlašovací účty zůstaly.');

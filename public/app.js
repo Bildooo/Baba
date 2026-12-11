@@ -85,6 +85,7 @@ const ICON_PATHS = {
   pin: '<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>',
   worker: '<circle cx="12" cy="8" r="4"/><path d="M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1"/>',
   tool: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
+  cash: '<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/>',
   key: '<circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.8 12.2 8.2-8.2"/><path d="m16 7 2.5 2.5"/><path d="m13.3 9.7 2.5 2.5"/>',
 };
 
@@ -256,6 +257,7 @@ const NAV = [
   { id: 'vydej', label: 'Výdej materiálu', title: 'Výdej materiálu', sub: 'Výdej materiálu na stavbu a dělníkovi', icon: 'out' },
   { id: 'naradi', label: 'Nářadí', title: 'Nářadí', sub: 'Půjčování a vracení nářadí dělníkům', icon: 'tool' },
   { id: 'pohyby', label: 'Historie pohybů', title: 'Historie pohybů', sub: 'Kompletní přehled příjmů a výdejů', icon: 'list' },
+  { id: 'pokladna', label: 'Pokladní kniha', title: 'Pokladní kniha', sub: 'Příjmy a výdaje v hotovosti', icon: 'cash' },
   { id: 'materialy', label: 'Materiály', title: 'Materiály', sub: 'Číselník materiálu a stav zásob', icon: 'box' },
   { id: 'stavby', label: 'Stavby', title: 'Stavby', sub: 'Přehled staveb a materiálu na nich', icon: 'building' },
   { id: 'delnici', label: 'Dělníci', title: 'Dělníci', sub: 'Evidence dělníků a jejich zařazení', icon: 'users' },
@@ -265,6 +267,7 @@ const NAV = [
 function buildNav() {
   const groups = [
     { label: 'Provoz', ids: ['prehled', 'prijem', 'vydej', 'naradi', 'pohyby'] },
+    { label: 'Finance', ids: ['pokladna'] },
     { label: 'Evidence', ids: ['materialy', 'stavby', 'delnici', 'uzivatele'] },
   ];
 

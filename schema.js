@@ -123,6 +123,20 @@ const SCHEMA = `
     created_at  TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS cash_entries (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    entry_on    TEXT NOT NULL,
+    direction   TEXT NOT NULL CHECK (direction IN ('prijem', 'vydaj')),
+    amount      REAL NOT NULL CHECK (amount > 0),
+    description TEXT NOT NULL,
+    category    TEXT NOT NULL DEFAULT '',
+    document_no TEXT NOT NULL DEFAULT '',
+    note        TEXT NOT NULL DEFAULT '',
+    storno_of   INTEGER REFERENCES cash_entries(id),
+    created_by  INTEGER REFERENCES users(id),
+    created_at  TEXT NOT NULL
+  );
+
   CREATE INDEX IF NOT EXISTS idx_receipts_material ON receipts(material_id);
   CREATE INDEX IF NOT EXISTS idx_issues_material ON issues(material_id);
   CREATE INDEX IF NOT EXISTS idx_issues_site ON issues(site_id);
@@ -131,6 +145,8 @@ const SCHEMA = `
   CREATE INDEX IF NOT EXISTS idx_tool_loans_tool ON tool_loans(tool_id);
   CREATE INDEX IF NOT EXISTS idx_tool_loans_worker ON tool_loans(worker_id);
   CREATE INDEX IF NOT EXISTS idx_tool_returns_loan ON tool_returns(loan_id);
+  CREATE INDEX IF NOT EXISTS idx_cash_entries_date ON cash_entries(entry_on);
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_cash_entries_storno ON cash_entries(storno_of);
 `;
 
 const TABLES = [
@@ -144,6 +160,7 @@ const TABLES = [
   'tools',
   'tool_loans',
   'tool_returns',
+  'cash_entries',
 ];
 
 module.exports = { SCHEMA, TABLES };

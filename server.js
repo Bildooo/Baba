@@ -123,6 +123,14 @@ function number(value, field, { min = 0.001, max = 1e9 } = {}) {
   return round3(n);
 }
 
+function money(value, field, { min = 0.01, max = 1e9 } = {}) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < min || n > max) {
+    throw new HttpError(400, `Pole „${field}“ musí být částka od ${nf.format(min)} do ${nf.format(max)} Kč.`);
+  }
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
 function id(value, field) {
   const n = Number(value);
   if (!Number.isInteger(n) || n <= 0) throw new HttpError(400, `Pole „${field}“ není platné.`);
@@ -774,6 +782,135 @@ async function handleApi(req, res, url) {
       LIMIT ?
     `).all(limit);
     return sendJson(res, 200, { returns });
+  }
+
+  /* pokladní kniha */
+  if (pathname === '/api/cash' && method === 'GET') {
+    const q = url.searchParams;
+    const type = q.get('type');
+    const from = q.get('from') ? date(q.get('from'), 'datum od') : '';
+    const to = q.get('to') ? date(q.get('to'), 'datum do') : '';
+    if (from && to && from > to) {
+      throw new HttpError(400, 'Datum „od“ nesmí být pozdější než datum „do“.');
+    }
+    const limit = Math.min(Number(q.get('limit')) || 1000, 5000);
+
+    const where = [];
+    const args = [];
+    if (type === 'prijem' || type === 'vydaj') {
+      where.push('c.direction = ?');
+      args.push(type);
+    }
+    if (from) {
+      where.push('c.entry_on >= ?');
+      args.push(from);
+    }
+    if (to) {
+      where.push('c.entry_on <= ?');
+      args.push(to);
+    }
+
+    const entries = await db.prepare(`
+      SELECT c.id, c.entry_on, c.direction, c.amount, c.description, c.category,
+             c.document_no, c.note, c.storno_of, c.created_at, u.name AS user_name,
+             EXISTS (SELECT 1 FROM cash_entries s WHERE s.storno_of = c.id) AS stornoed
+      FROM cash_entries c
+      LEFT JOIN users u ON u.id = c.created_by
+      ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+      ORDER BY c.entry_on DESC, c.id DESC
+      LIMIT ?
+    `).all(...args, limit);
+
+    const totals = await db.prepare(`
+      SELECT COALESCE(SUM(CASE WHEN direction = 'prijem' THEN amount END), 0) AS income,
+             COALESCE(SUM(CASE WHEN direction = 'vydaj' THEN amount END), 0) AS expense
+      FROM cash_entries
+    `).get();
+
+    const now = new Date();
+    const monthStart = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
+    const month = await db.prepare(`
+      SELECT COALESCE(SUM(CASE WHEN direction = 'prijem' THEN amount END), 0) AS income,
+             COALESCE(SUM(CASE WHEN direction = 'vydaj' THEN amount END), 0) AS expense
+      FROM cash_entries
+      WHERE entry_on >= ?
+    `).get(monthStart);
+
+    const income = Number(totals.income);
+    const expense = Number(totals.expense);
+    return sendJson(res, 200, {
+      entries: entries.map((row) => ({
+        ...row,
+        amount: round3(row.amount),
+        is_storno: row.storno_of !== null && row.storno_of !== undefined,
+      })),
+      summary: {
+        income: round3(income),
+        expense: round3(expense),
+        balance: round3(income - expense),
+      },
+      month: {
+        income: round3(month.income),
+        expense: round3(month.expense),
+      },
+    });
+  }
+
+  if (pathname === '/api/cash' && method === 'POST') {
+    const body = await readBody(req);
+    const direction = oneOf(body.direction, 'typ pohybu', ['prijem', 'vydaj']);
+    const amount = money(body.amount, 'částka');
+    const entryOn = date(body.entry_on, 'datum');
+    const description = text(body.description, 'popis', { required: true, max: 200 });
+    const category = text(body.category, 'kategorie', { max: 60 });
+    const documentNo = text(body.document_no, 'doklad', { max: 60 });
+    const note = text(body.note, 'poznámka', { max: 300 });
+
+    const result = await db.prepare(`
+      INSERT INTO cash_entries
+        (entry_on, direction, amount, description, category, document_no, note, created_by, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(entryOn, direction, amount, description, category, documentNo, note, user.id, new Date().toISOString());
+    return sendJson(res, 201, { ok: true, id: Number(result.lastInsertRowid) });
+  }
+
+  const cashStornoMatch = pathname.match(/^\/api\/cash\/(\d+)\/storno$/);
+  if (cashStornoMatch && method === 'POST') {
+    const cashId = Number(cashStornoMatch[1]);
+    const original = await db.prepare('SELECT * FROM cash_entries WHERE id = ?').get(cashId);
+    if (!original) throw new HttpError(404, 'Záznam v pokladní knize nebyl nalezen.');
+    if (original.storno_of) throw new HttpError(400, 'Storno záznam nelze znovu stornovat.');
+
+    const existing = await db.prepare('SELECT id FROM cash_entries WHERE storno_of = ?').get(cashId);
+    if (existing) throw new HttpError(409, 'Tento záznam už byl stornován.');
+
+    const body = await readBody(req);
+    const reason = text(body.reason, 'důvod storna', { required: true, max: 300 });
+
+    try {
+      const result = await db.prepare(`
+        INSERT INTO cash_entries
+          (entry_on, direction, amount, description, category, document_no, note, storno_of, created_by, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        localDate(),
+        original.direction === 'prijem' ? 'vydaj' : 'prijem',
+        original.amount,
+        `Storno: ${original.description}`,
+        original.category,
+        original.document_no,
+        `Důvod: ${reason}`,
+        cashId,
+        user.id,
+        new Date().toISOString()
+      );
+      return sendJson(res, 201, { ok: true, id: Number(result.lastInsertRowid) });
+    } catch (err) {
+      if (String(err.message).includes('UNIQUE')) {
+        throw new HttpError(409, 'Tento záznam už byl stornován.');
+      }
+      throw err;
+    }
   }
 
   /* storna */
