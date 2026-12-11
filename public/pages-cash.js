@@ -77,6 +77,7 @@ async function pagePokladna(view) {
         </td>
         <td class="num strong">${isIncome ? fmtMoney(row.amount) : '—'}</td>
         <td class="num strong">${!isIncome ? fmtMoney(row.amount) : '—'}</td>
+        <td class="num strong"${Number(row.running_balance) < 0 ? ' style="color:var(--red)"' : ''}>${fmtMoney(row.running_balance)}</td>
         <td>${esc(row.user_name) || '—'}</td>
         <td>${canEdit && !isStorno && !stornoed
           ? `<button class="btn btn-danger btn-sm" type="button" data-cash-storno="${row.id}">${icon('close')} Storno</button>`
@@ -93,10 +94,10 @@ async function pagePokladna(view) {
     ${!canEdit ? readOnlyBanner() : ''}
 
     <div class="stats-grid">
-      ${cashStatCard('cash', summary.balance, 'Stav pokladny')}
+      ${cashStatCard('cash', summary.balance, 'Zůstatek na kase')}
       ${cashStatCard('in', month.income, 'Příjmy tento měsíc')}
       ${cashStatCard('out', month.expense, 'Výdaje tento měsíc')}
-      ${statCard('list', entries.length, filtered ? 'Záznamů ve výpisu' : 'Záznamů celkem')}
+      ${statCard('list', summary.count, 'Záznamů v pokladně')}
     </div>
 
     ${Number(summary.balance) < 0 ? `
@@ -180,9 +181,16 @@ async function pagePokladna(view) {
       <div class="card-head" style="padding-top:16px">
         <div>
           <h2>Pohyby v pokladně</h2>
-          <p class="muted">Příjmy, výdaje a jejich storna</p>
+          <p class="muted">Příjmy, výdaje a jejich storna – od nejstaršího dolů</p>
         </div>
-        <span class="count-chip">${entries.length} záznamů</span>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          ${canEdit && summary.count ? `
+            <button class="btn btn-ghost btn-sm" type="button" id="cash-clear-btn">
+              ${icon('trash')} Vymazat pokladnu
+            </button>
+          ` : ''}
+          <span class="count-chip">${entries.length} záznamů</span>
+        </div>
       </div>
 
       <div class="table-wrap">
@@ -194,12 +202,13 @@ async function pagePokladna(view) {
               <th>Popis</th>
               <th class="num">Příjem</th>
               <th class="num">Výdaj</th>
+              <th class="num">Zůstatek</th>
               <th>Zapsal</th>
               <th>Akce</th>
             </tr>
           </thead>
           <tbody>
-            ${rows || emptyRow(7, emptyMessage)}
+            ${rows || emptyRow(8, emptyMessage)}
           </tbody>
         </table>
       </div>
@@ -232,6 +241,8 @@ async function pagePokladna(view) {
         if (row) openCashStornoModal(row);
       });
     });
+
+    $('#cash-clear-btn')?.addEventListener('click', openCashClearModal);
   }
 
   const filterForm = $('#cash-filters');
@@ -248,6 +259,57 @@ async function pagePokladna(view) {
   $('#cash-filter-reset').addEventListener('click', () => {
     state.cashFilters = { type: '', from: '', to: '' };
     route();
+  });
+}
+
+/* ---------- vymazání pokladny ---------- */
+
+function openCashClearModal() {
+  openModal(
+    'Vymazat pokladní knihu',
+    'Smaže všechny příjmy, výdaje i jejich storna.',
+    `
+      <div class="banner danger" style="margin:0 0 16px">
+        ${icon('alert')}
+        <div>
+          <strong>Akci nelze vrátit.</strong>
+          <span>Pokladní kniha bude úplně prázdná. Uživatelské účty ani jiná evidence se nemění.</span>
+        </div>
+      </div>
+
+      <form id="cash-clear-form" class="form-grid">
+        ${field('Potvrzení', `
+          <input class="input" name="confirm" maxlength="20" placeholder="napište VYMAZAT" autocomplete="off" required>
+        `, { required: true, span: 2, hint: 'Pro potvrzení napište velkými písmeny VYMAZAT.' })}
+        <div class="form-actions">
+          <button class="btn btn-ghost" type="button" data-close-modal>Zrušit</button>
+          <button class="btn btn-danger" type="submit">${icon('trash')} Vymazat pokladnu</button>
+        </div>
+      </form>
+    `
+  );
+
+  const form = $('#cash-clear-form');
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (form.confirm.value.trim().toUpperCase() !== 'VYMAZAT') {
+      toast('Pro potvrzení napište VYMAZAT.', 'err');
+      return;
+    }
+    const button = form.querySelector('button[type="submit"]');
+    const original = button.innerHTML;
+    button.disabled = true;
+    button.textContent = 'Mažu…';
+    try {
+      const result = await post('/api/cash/clear', { confirm: 'VYMAZAT' });
+      closeModal();
+      toast(`Pokladna byla vymazána (${result.deleted} záznamů).`);
+      route();
+    } catch (error) {
+      toast(error.message, 'err');
+      button.disabled = false;
+      button.innerHTML = original;
+    }
   });
 }
 

@@ -119,6 +119,10 @@ Sekce **Pokladní kniha** slouží k evidenci hotovosti – příjmů a výdajů
 4. Tabulku lze filtrovat podle typu pohybu a rozsahu dat.
 5. Chybný záznam lze **stornovat** – vytvoří se opačný pohyb s důvodem,
    původní záznam zůstane v knize označený jako stornovaný.
+6. Záznamy jsou řazené **od nejstaršího po nejnovější** a u každého je vidět
+   průběžný **zůstatek na kase**.
+7. Celou knihu lze vyprázdnit tlačítkem **Vymazat pokladnu** – pro potvrzení
+   je potřeba napsat slovo `VYMAZAT`. Akce je nevratná.
 
 Zapisovat může pouze správce skladu, kontrolor vidí celou knihu, ale nic
 nemění.

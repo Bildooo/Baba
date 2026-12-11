@@ -811,18 +811,27 @@ async function handleApi(req, res, url) {
     }
 
     const entries = await db.prepare(`
+      WITH running AS (
+        SELECT id,
+               SUM(CASE WHEN direction = 'prijem' THEN amount ELSE -amount END)
+                 OVER (ORDER BY entry_on, id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running_balance
+        FROM cash_entries
+      )
       SELECT c.id, c.entry_on, c.direction, c.amount, c.description, c.category,
              c.document_no, c.note, c.storno_of, c.created_at, u.name AS user_name,
+             r.running_balance,
              EXISTS (SELECT 1 FROM cash_entries s WHERE s.storno_of = c.id) AS stornoed
       FROM cash_entries c
+      JOIN running r ON r.id = c.id
       LEFT JOIN users u ON u.id = c.created_by
       ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
-      ORDER BY c.entry_on DESC, c.id DESC
+      ORDER BY c.entry_on ASC, c.id ASC
       LIMIT ?
     `).all(...args, limit);
 
     const totals = await db.prepare(`
-      SELECT COALESCE(SUM(CASE WHEN direction = 'prijem' THEN amount END), 0) AS income,
+      SELECT COUNT(*) AS count,
+             COALESCE(SUM(CASE WHEN direction = 'prijem' THEN amount END), 0) AS income,
              COALESCE(SUM(CASE WHEN direction = 'vydaj' THEN amount END), 0) AS expense
       FROM cash_entries
     `).get();
@@ -842,9 +851,11 @@ async function handleApi(req, res, url) {
       entries: entries.map((row) => ({
         ...row,
         amount: round3(row.amount),
+        running_balance: round3(row.running_balance),
         is_storno: row.storno_of !== null && row.storno_of !== undefined,
       })),
       summary: {
+        count: Number(totals.count),
         income: round3(income),
         expense: round3(expense),
         balance: round3(income - expense),
@@ -872,6 +883,19 @@ async function handleApi(req, res, url) {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(entryOn, direction, amount, description, category, documentNo, note, user.id, new Date().toISOString());
     return sendJson(res, 201, { ok: true, id: Number(result.lastInsertRowid) });
+  }
+
+  if (pathname === '/api/cash/clear' && method === 'POST') {
+    const body = await readBody(req);
+    if (String(body.confirm ?? '').trim().toUpperCase() !== 'VYMAZAT') {
+      throw new HttpError(400, 'Pro potvrzení napište „VYMAZAT“.');
+    }
+    const before = await db.prepare('SELECT COUNT(*) AS c FROM cash_entries').get();
+    await db.transaction(async (tx) => {
+      await tx.prepare('DELETE FROM cash_entries WHERE storno_of IS NOT NULL').run();
+      await tx.prepare('DELETE FROM cash_entries').run();
+    });
+    return sendJson(res, 200, { ok: true, deleted: Number(before.c) });
   }
 
   const cashStornoMatch = pathname.match(/^\/api\/cash\/(\d+)\/storno$/);
