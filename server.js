@@ -997,6 +997,26 @@ async function handleApi(req, res, url) {
     }
   }
 
+  const userPasswordMatch = pathname.match(/^\/api\/users\/(\d+)\/password$/);
+  if (userPasswordMatch && method === 'POST') {
+    const body = await readBody(req);
+    const password = String(body.password ?? '');
+    if (password.length < 6) throw new HttpError(400, 'Heslo musí mít alespoň 6 znaků.');
+    if (password.length > 128) throw new HttpError(400, 'Heslo je příliš dlouhé.');
+
+    const targetId = Number(userPasswordMatch[1]);
+    const target = await db.prepare('SELECT id, username FROM users WHERE id = ?').get(targetId);
+    if (!target) throw new HttpError(404, 'Uživatel nebyl nalezen.');
+
+    await db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(password), targetId);
+    if (targetId === user.id) {
+      await db.prepare('DELETE FROM sessions WHERE user_id = ? AND token <> ?').run(targetId, user.token);
+    } else {
+      await db.prepare('DELETE FROM sessions WHERE user_id = ?').run(targetId);
+    }
+    return sendJson(res, 200, { ok: true });
+  }
+
   throw new HttpError(404, 'Požadovaná adresa neexistuje.');
 }
 

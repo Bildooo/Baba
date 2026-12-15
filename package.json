@@ -8,7 +8,8 @@
     "start": "node server.js",
     "migrate": "node scripts/migrate-to-turso.js",
     "backup": "node scripts/backup-from-turso.js",
-    "clear-data": "node scripts/clear-data.js"
+    "clear-data": "node scripts/clear-data.js",
+    "set-password": "node scripts/set-password.js"
   },
   "engines": {
     "node": ">=22.13"

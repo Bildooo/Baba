@@ -54,8 +54,18 @@ se ukázkovými daty.
 | Správce skladu | `spravce` | `spravce123` |
 | Kontrolor (jen čtení) | `kontrolor` | `kontrolor123` |
 
-Hesla lze změnit po přihlášení kliknutím na **ikonu klíče** v horní liště.
-Nové uživatele vytváří správce v sekci **Uživatelé**.
+Vlastní heslo lze změnit po přihlášení kliknutím na **ikonu klíče** v horní
+liště. Správce může v sekci **Uživatelé** tlačítkem **Změnit heslo** nastavit
+nové heslo kterémukoli uživateli (např. při zapomenutém heslu); uživatel bude
+odhlášen ze všech ostatních zařízení. Nové uživatele vytváří správce v sekci
+**Uživatelé**.
+
+Když se nelze přihlásit ani jako správce, lze heslo změnit přímo v databázi
+(např. z lokálního počítače s nastavenými `TURSO_DATABASE_URL` a `TURSO_AUTH_TOKEN`):
+
+```powershell
+npm run set-password -- Robertt Mojebaraheslo1
+```
 
 > Demo účty jsou určené pro první vyzkoušení. Před nasazením do provozu
 > změňte obě hesla a případně zvažte odstranění nápovědy s demo účty
@@ -72,6 +82,7 @@ Nové uživatele vytváří správce v sekci **Uživatelé**.
 | Storno příjmu nebo výdeje | ano | ne |
 | Přidávání materiálů, staveb, dělníků, nářadí | ano | ne |
 | Správa uživatelů | ano | ne |
+| Reset hesla jiného uživatele | ano | ne |
 | Změna vlastního hesla | ano | ano |
 
 Oprávnění se kontrolují na serveru, nejen skrytím formulářů v prohlížeči.
@@ -277,6 +288,7 @@ scripts/
   migrate-to-turso.js     překopírování lokální databáze do Turso
   backup-from-turso.js    stažení dat z Turso do záložního souboru
   clear-data.js           smazání ukázkových dat (účty zůstávají)
+  set-password.js         změna hesla uživatele přímo v databázi
   schedule-backup.ps1     naplánování denní zálohy ve Windows
 public/
   index.html              vstupní stránka

@@ -405,6 +405,9 @@ async function pageUzivatele(view) {
       </td>
       <td><span class="badge ${user.role === 'spravce' ? 'amber' : 'blue'}">${roleLabel(user.role)}</span></td>
       <td>${fmtDateTime(user.created_at)}</td>
+      <td class="num">
+        <button class="btn btn-ghost btn-sm" type="button" data-user-password="${user.id}">${icon('key')} Změnit heslo</button>
+      </td>
     </tr>
   `).join('');
 
@@ -457,10 +460,11 @@ async function pageUzivatele(view) {
               <th>Uživatel</th>
               <th>Role</th>
               <th>Vytvořen</th>
+              <th class="num">Akce</th>
             </tr>
           </thead>
           <tbody>
-            ${rows || emptyRow(3, 'Nejsou evidováni žádní uživatelé.')}
+            ${rows || emptyRow(4, 'Nejsou evidováni žádní uživatelé.')}
           </tbody>
         </table>
       </div>
@@ -478,6 +482,58 @@ async function pageUzivatele(view) {
         role: values.role,
       });
     }, 'Uživatel byl úspěšně vytvořen.');
+  });
+
+  $$('[data-user-password]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const user = users.find((item) => String(item.id) === button.dataset.userPassword);
+      if (user) openUserPasswordModal(user);
+    });
+  });
+}
+
+function openUserPasswordModal(user) {
+  openModal(
+    'Změnit heslo uživatele',
+    `${user.name} · ${user.username}`,
+    `
+      <form id="user-password-form" class="form-grid">
+        ${field('Nové heslo', `
+          <input class="input" name="password" type="password" minlength="6" maxlength="128" required autocomplete="new-password">
+        `, { required: true, span: 2, hint: 'Alespoň 6 znaků. Uživatel bude odhlášen ze všech ostatních zařízení.' })}
+
+        ${field('Nové heslo znovu', `
+          <input class="input" name="password2" type="password" minlength="6" maxlength="128" required autocomplete="new-password">
+        `, { required: true, span: 2 })}
+
+        <div class="form-actions">
+          <button class="btn btn-ghost" type="button" data-close-modal>Zrušit</button>
+          <button class="btn btn-primary" type="submit">${icon('key')} Uložit nové heslo</button>
+        </div>
+      </form>
+    `
+  );
+
+  const form = $('#user-password-form');
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (form.password.value !== form.password2.value) {
+      toast('Hesla se neshodují.', 'err');
+      return;
+    }
+    const button = form.querySelector('button[type="submit"]');
+    const original = button.innerHTML;
+    button.disabled = true;
+    button.textContent = 'Ukládám…';
+    try {
+      await post(`/api/users/${user.id}/password`, { password: form.password.value });
+      closeModal();
+      toast(`Heslo uživatele ${user.username} bylo změněno.`);
+    } catch (error) {
+      toast(error.message, 'err');
+      button.disabled = false;
+      button.innerHTML = original;
+    }
   });
 }
 
