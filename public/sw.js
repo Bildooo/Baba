@@ -2,7 +2,7 @@
 
 // Minimální service worker: aplikace se po instalaci načte i při krátkém výpadku sítě.
 // Data z API (/api/) se nikdy necachují, aby pokladna vždy ukazovala aktuální stav.
-const CACHE = 'bara-shell-v2';
+const CACHE = 'bara-shell-v3';
 const SHELL = [
   '/',
   '/styles.css',
@@ -11,6 +11,7 @@ const SHELL = [
   '/pages-tools.js',
   '/pages-cash.js',
   '/pages-admin.js',
+  '/sklad/index.html',
   '/pokladna/index.html',
   '/manifest.json',
   '/manifest-sklad.json',

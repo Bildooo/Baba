@@ -1,17 +1,32 @@
 {
-  "id": "/",
+  "id": "/sklad/",
   "name": "Bara sklad a výdej",
   "short_name": "Bara sklad",
   "description": "BARA – evidence stavebního materiálu, sklad a výdej",
-  "start_url": "/",
-  "scope": "/",
+  "start_url": "/sklad/",
+  "scope": "/sklad/",
   "display": "standalone",
   "background_color": "#0d161e",
   "theme_color": "#0d161e",
   "lang": "cs",
   "icons": [
-    { "src": "/icons/sklad-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "/icons/sklad-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "/sklad-icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+    {
+      "src": "/icons/sklad-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/sklad-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/sklad-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
   ]
 }
