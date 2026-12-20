@@ -9,7 +9,7 @@
   <title>BaraSlužby</title>
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" href="/pokladna-icon.svg" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="/pokladna-icon.svg">
+  <link rel="apple-touch-icon" href="/icons/pokladna-192.png">
   <style>
     :root { --bg:#0d161e; --card:#18242f; --line:#2c3d4c; --text:#e8eef3; --muted:#9fb0bf; --accent:#f0a500; --ok:#3ea66b; --bad:#e05d5d; }
     * { box-sizing: border-box; }
@@ -105,6 +105,7 @@
   </section>
 
 <script>
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');
 (function () {
   'use strict';
   const $ = (id) => document.getElementById(id);

@@ -6,6 +6,8 @@
   <meta name="theme-color" content="#0d161e">
   <title>BARA – sklad a výdej materiálu</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="manifest" href="/manifest-sklad.json">
+  <link rel="apple-touch-icon" href="/icons/sklad-192.png">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -16,5 +18,8 @@
   <script src="/pages-tools.js"></script>
   <script src="/pages-cash.js"></script>
   <script src="/pages-admin.js"></script>
+  <script>
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');
+  </script>
 </body>
 </html>
