@@ -1082,7 +1082,8 @@ async function handleApi(req, res, url) {
 /* ---------- static files ---------- */
 
 function serveStatic(req, res, pathname) {
-  let rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+  let rel = pathname.replace(/^\/+/, '');
+  if (rel === '' || rel.endsWith('/')) rel += 'index.html';
   const filePath = path.resolve(PUBLIC_DIR, rel);
   if (filePath !== PUBLIC_DIR && !filePath.startsWith(PUBLIC_DIR + path.sep)) {
     res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
