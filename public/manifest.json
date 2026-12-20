@@ -1,10 +1,10 @@
 {
-  "id": "/pokladna-app.html",
+  "id": "/pokladna/index.html",
   "name": "BaraSlužby",
   "short_name": "BaraSlužby",
   "description": "Fotka paragonu nebo faktury → záznam do pokladní knihy",
-  "start_url": "/pokladna-app.html",
-  "scope": "/pokladna-app.html",
+  "start_url": "/pokladna/index.html",
+  "scope": "/pokladna/",
   "display": "standalone",
   "background_color": "#0d161e",
   "theme_color": "#0d161e",
